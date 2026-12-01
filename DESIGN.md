@@ -72,8 +72,9 @@ cells with row and column spans from that overlay; the declarative readers
 never fill `cells` themselves. Inline formatting lives on `InlineRun`: bold,
 italic, underline, strike, sub or superscript, inline code, inline formula.
 A hyperlink is deliberately not on a run; it survives only on a list item,
-on a picture caption, or as `[text](url)` inside a paragraph's Markdown
-string.
+on a picture caption, or as `[text](url)` inside a paragraph's or a
+heading's Markdown string. Every text target writes that Markdown as a
+hyperlink.
 
 Consequence: the writers are not the docling.rs readers run backwards. They
 are fresh serializers from a semantic model, the same category as
@@ -238,6 +239,12 @@ reader maps a `Title` style to level 1 and both the `Heading1` style name
 and `w:outlineLvl` 0 to level 2. A writer that emitted `Heading 1` for
 level 1 would read back one level deeper than it went in.
 
+A page break with nothing written after it, only further breaks and page
+geometry, is not written in any target: it has no page to start and would
+end the document on an empty page or slide. The DocLang reader leaves one
+after a paragraph threaded across a page boundary, which it joins into a
+single paragraph ahead of the break.
+
 ### ODT
 
 | Node | ODT |
@@ -258,7 +265,7 @@ level 1 would read back one level deeper than it went in.
 | LabeledText | the paragraph docling-core's `labeled_as_paragraph` makes of it, `[text](uri)` when it carries a link; the label, a PDF footnote's, does not return, since neither reader assigns one |
 | FieldRegion | a two-column table of key and value |
 | TextDump | paragraphs split on blank lines |
-| PageBreak | an empty `text:p` in an automatic style with `fo:break-before="page"`; the reader drops an empty paragraph, so a break does not return |
+| PageBreak | an empty `text:p` in an automatic style with `fo:break-before="page"`; the reader drops an empty paragraph, so a break does not return; one with nothing written after it is not written (above) |
 | Group | transparent, unless its layer is furniture, notes or invisible, in which case it and its children are dropped |
 | Located, Prov, Commented, Track, DoclangOnly | the inner node |
 | Furniture, FurnitureText, PageFurniture, CommentSection, PageInfo | dropped |
@@ -282,7 +289,7 @@ not repeated.
 | Table | `w:tbl` in the `TableGrid` style with a `w:tblGrid`; from `derive_cells()`, `w:gridSpan` on an anchor with no cell for the positions it covers, and `w:vMerge w:val="restart"` on an anchor with a `w:vMerge` cell under it for every row it covers; `w:tblHeader` on the leading header rows for Word's sake, though the reader ignores it; header cells in the `TableHead` paragraph style, bold on the style rather than a run; a cell with rich blocks holds them, with a paragraph after a nested table because Word requires one; a cell whose text has a link gets an empty underlined run before the link, because the reader keeps a cell's links only when it finds run formatting and looks only at the paragraph's direct runs, never inside a hyperlink; two tables back to back get an empty paragraph between them, judged on what was written, and the body ends in one, because Word joins adjacent tables and wants a paragraph last |
 | Picture | the caption first, under the caption's hyperlink annotation as in ODT, then `w:drawing` with an inline `a:blip r:embed` and the bytes under `word/media/` with the extension the media type names, since the reader names the type from the extension; an SVG picture is a PNG drawn from it at twice 96 dpi for its size on the page, as the blip every reader draws, with the SVG attached through Word's `asvg:svgBlip` extension, which Word 2016 and later draw instead, and the reader, which cannot measure an SVG, reads the PNG; a node without bytes gets the gray PNG; a description whose provenance is `alt_text` is the `descr` of `wp:docPr`, where the reader reads an author's alt text, and a description of any other provenance is not written, because it would return claiming to be one |
 | ScriptText, table footnotes, Chart, Formula, Caption, LabeledText, FieldRegion, TextDump, Group and the wrappers | as for ODT, except that an empty DocLang-only paragraph is not written: it is the text the reader leaves after a table for each multi-run paragraph in its cells, and written as a blank `w:p` it would return as a visible one |
-| PageBreak | `w:br w:type="page"` in its own paragraph; the reader returns it as an empty text node |
+| PageBreak | `w:br w:type="page"` in its own paragraph; the reader returns it as an empty text node; one with nothing written after it is not written (above) |
 | Anchor | `w:bookmarkStart w:name` and `w:bookmarkEnd` at the start of the next paragraph with text, as for ODT; the reader names the destination after the bookmark, or after the heading's text when the paragraph is a heading. Every heading also carries a bookmark named with the Pandoc identifier of its text, numbered `-1`, `-2` on a repeat as Pandoc does, so a link to a heading's generated identifier resolves |
 
 Style names avoid `heading`, `title` and `code` except where they mean it:
@@ -366,7 +373,7 @@ document has one, and a document that is a deck has one per slide.
 | ListItem | `text:list`, which `add_odf_list` reads back; the stock marker style means an ordered list returns unordered |
 | Table, Chart with data, FieldRegion | `table:table` in a `draw:frame` of its own, the caption in a text box before it and a table's footnotes in one after it |
 | Picture, Chart without data | `draw:image` in a frame of its own, sized as in ODT, the caption before it; a node without bytes gets the gray PNG |
-| PageBreak | the slide boundary, and no element of its own |
+| PageBreak | the slide boundary, and no element of its own; one with nothing written after it starts no slide |
 | Group, Located, Prov, Commented, Track, DoclangOnly | transparent, resolved before the split so a wrapper cannot become a slide boundary |
 
 Text and blocks cannot share a frame: the reader takes a frame's tables and

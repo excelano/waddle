@@ -47,7 +47,7 @@ const MAX_OUTLINE: u8 = 10;
 /// Write the document as an ODT package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer::default();
-    writer.nodes(&doc.nodes);
+    writer.nodes(&doc.nodes[..crate::node::content_end(&doc.nodes)]);
     let content = writer.content();
     let manifest = writer.manifest();
     let mut parts = vec![

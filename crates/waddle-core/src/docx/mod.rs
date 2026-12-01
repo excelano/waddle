@@ -54,7 +54,7 @@ const EMU_PER_INCH: f64 = 914_400.0;
 /// Write the document as a DOCX package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer::default();
-    writer.nodes(&doc.nodes);
+    writer.nodes(&doc.nodes[..crate::node::content_end(&doc.nodes)]);
     let document = writer.document();
     let rels = writer.rels();
     let numbering = list::numbering_xml(&writer.numbering, &writer.nums);

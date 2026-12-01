@@ -1,7 +1,10 @@
-//! Names for the model's node variants, for reports and diagnostics.
+//! Names for the model's node variants, for reports and diagnostics, and
+//! where a document's written content ends.
 //!
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
+
+use std::borrow::Borrow;
 
 use docling_core::Node;
 
@@ -47,6 +50,22 @@ pub fn kind(node: &Node) -> &'static str {
     }
 }
 
+/// The index past the last node that writes anything: what follows it is
+/// page breaks and page geometry. A page break there has nothing to start a
+/// page for and would end the document on an empty page or slide; the DocLang
+/// reader leaves one after a paragraph threaded across a page boundary.
+pub fn content_end<N: Borrow<Node>>(nodes: &[N]) -> usize {
+    nodes
+        .iter()
+        .rposition(|n| {
+            !matches!(
+                n.borrow(),
+                Node::PageBreak | Node::PageInfo { .. } | Node::ProvContinuation { .. }
+            )
+        })
+        .map_or(0, |i| i + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +81,26 @@ mod tests {
             }),
             "heading"
         );
+    }
+
+    #[test]
+    fn content_ends_before_trailing_breaks_and_page_geometry() {
+        let page = Node::PageInfo {
+            page_no: 2,
+            width: 1.0,
+            height: 1.0,
+        };
+        let text = Node::Paragraph { text: "x".into() };
+        let nodes = [
+            Node::PageBreak,
+            text,
+            Node::PageBreak,
+            page,
+            Node::PageBreak,
+        ];
+        assert_eq!(content_end(&nodes), 2);
+        assert_eq!(content_end(&[Node::PageBreak]), 0);
+        assert_eq!(content_end::<Node>(&[]), 0);
     }
 
     /// `Group` carries `name` and `layer` from docling-core 1.36 on; building

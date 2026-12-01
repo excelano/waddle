@@ -1144,3 +1144,132 @@ fn odp_an_untitled_slide_comes_back_named() {
         .collect();
     assert_eq!(headings, vec!["Slide 1", "Slide 2"], "{:?}", back.nodes);
 }
+
+fn read_doclang(doclang: &str) -> DoclingDocument {
+    let source = SourceDocument::from_bytes(
+        "t.dclg",
+        InputFormat::XmlDoclang,
+        doclang.as_bytes().to_vec(),
+    );
+    DocumentConverter::new()
+        .convert(source)
+        .expect("docling reads the DocLang")
+        .document
+}
+
+/// docling-core#1019: the DocLang reader keeps an element's `<href>` and
+/// a nested linked `<text>`, as `[text](url)` in the node's Markdown. Every
+/// text target writes that as a hyperlink, never as the Markdown itself.
+#[test]
+fn a_link_read_from_doclang_is_written_as_a_link() {
+    let doc = read_doclang(
+        r#"<doclang>
+  <heading level="2"><href uri="https://example.com/h"/>Linked heading</heading>
+  <text><href uri="https://example.com/a"/>Whole paragraph</text>
+  <text>See <text><href uri="https://example.com/b"/>the spec</text> for more.</text>
+</doclang>"#,
+    );
+    let texts: Vec<&Node> = doc
+        .nodes
+        .iter()
+        .filter(|n| !matches!(n, Node::PageInfo { .. }))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            &Node::Heading {
+                level: 2,
+                text: "[Linked heading](https://example.com/h)".into()
+            },
+            &Node::Paragraph {
+                text: "[Whole paragraph](https://example.com/a)".into()
+            },
+            &Node::Paragraph {
+                text: "See [the spec](https://example.com/b) for more.".into()
+            },
+        ]
+    );
+
+    let (back, out) = odt_trip(&doc);
+    let content = package_part(&out.bytes, "content.xml");
+    for uri in ["h", "a", "b"] {
+        assert!(content.contains(&format!(r#"xlink:href="https://example.com/{uri}""#)));
+    }
+    assert!(!content.contains("]("), "{content}");
+    let md = back.export_to_markdown();
+    assert!(md.contains("[the spec](https://example.com/b)"), "{md}");
+    assert!(
+        md.contains("[Whole paragraph](https://example.com/a)"),
+        "{md}"
+    );
+
+    let (_, out) = docx_trip(&doc);
+    let body = package_part(&out.bytes, "word/document.xml");
+    assert_eq!(body.matches("<w:hyperlink r:id=").count(), 3, "{body}");
+    assert!(!body.contains("]("), "{body}");
+    let rels = package_part(&out.bytes, "word/_rels/document.xml.rels");
+    for uri in ["h", "a", "b"] {
+        assert!(
+            rels.contains(&format!(r#"Target="https://example.com/{uri}""#)),
+            "{rels}"
+        );
+    }
+
+    let out = odp::write(&doc).expect("the package writes");
+    let content = package_part(&out.bytes, "content.xml");
+    assert_eq!(
+        content.matches("<text:a xlink:href=").count(),
+        3,
+        "{content}"
+    );
+    assert!(!content.contains("]("), "{content}");
+}
+
+/// docling.rs #1207: a paragraph threaded across a page boundary reads
+/// back as one paragraph, with the reader's `PageBreak` after it. The
+/// writers give one paragraph with its text once, and no page break, since
+/// nothing follows it.
+#[test]
+fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
+    let doc = read_doclang(
+        r#"<doclang>
+  <text>
+    <thread thread_id="1"/>
+    <location value="10"/><location value="10"/><location value="400"/><location value="50"/>
+    <content>This paragraph starts on page one and </content>
+  </text>
+  <page_break/>
+  <text>
+    <thread thread_id="1"/>
+    <location value="10"/><location value="10"/><location value="400"/><location value="50"/>
+    continues on page two.
+  </text>
+</doclang>"#,
+    );
+    let whole = "This paragraph starts on page one and continues on page two.";
+    assert_eq!(
+        doc.nodes[..2],
+        [Node::Paragraph { text: whole.into() }, Node::PageBreak]
+    );
+
+    let (back, out) = odt_trip(&doc);
+    let content = package_part(&out.bytes, "content.xml");
+    assert_eq!(content.matches("page one").count(), 1, "{content}");
+    assert_eq!(content.matches("page two").count(), 1, "{content}");
+    assert!(
+        !content.contains(r#"text:style-name="Pbreak""#),
+        "{content}"
+    );
+    assert_eq!(back.nodes, [Node::Paragraph { text: whole.into() }]);
+
+    let (back, out) = docx_trip(&doc);
+    let body = package_part(&out.bytes, "word/document.xml");
+    assert_eq!(body.matches("<w:p>").count(), 1, "{body}");
+    assert!(!body.contains(r#"w:type="page""#), "{body}");
+    assert_eq!(back.nodes, [Node::Paragraph { text: whole.into() }]);
+
+    let out = odp::write(&doc).expect("the package writes");
+    let content = package_part(&out.bytes, "content.xml");
+    assert_eq!(content.matches("<draw:page ").count(), 1, "{content}");
+    assert_eq!(content.matches(whole).count(), 1, "{content}");
+}

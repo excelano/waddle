@@ -96,6 +96,7 @@ impl Writer {
     fn document(&mut self, nodes: &[Node]) {
         let mut flat = Vec::new();
         self.flatten(nodes, &mut flat);
+        flat.truncate(crate::node::content_end(&flat));
         for (index, slide) in split(&flat).iter().enumerate() {
             self.slide(index + 1, slide);
         }
