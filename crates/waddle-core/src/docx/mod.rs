@@ -901,6 +901,7 @@ mod tests {
             cells: None,
             footnotes: Vec::new(),
             document_index: false,
+            footnotes_as_runs: false,
         }));
         let body = body_of(&doc);
         assert_eq!(body.matches("<w:tblHeader/>").count(), 1);

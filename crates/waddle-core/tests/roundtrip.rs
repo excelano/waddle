@@ -554,6 +554,7 @@ fn a_table_keeps_its_grid_spans_and_caption_text() {
         cells: None,
         footnotes: Vec::new(),
         document_index: false,
+        footnotes_as_runs: false,
     }));
     let (back, out) = odt_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
@@ -932,6 +933,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
         cells: None,
         footnotes: Vec::new(),
         document_index: false,
+        footnotes_as_runs: false,
     }));
     doc.push(Node::Picture {
         caption: Some("Figure 1".into()),
@@ -1022,6 +1024,7 @@ fn ods_tables_come_back_as_tables_and_prose_is_reported() {
         cells: None,
         footnotes: Vec::new(),
         document_index: false,
+        footnotes_as_runs: false,
     }));
     let (back, out) = ods_trip(&doc);
 
@@ -1067,6 +1070,7 @@ fn ods_splits_a_table_on_a_blank_row() {
         cells: None,
         footnotes: Vec::new(),
         document_index: false,
+        footnotes_as_runs: false,
     }));
     let (back, _) = ods_trip(&doc);
     let tables = back

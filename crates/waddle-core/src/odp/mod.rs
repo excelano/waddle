@@ -745,6 +745,7 @@ mod tests {
             cells: None,
             footnotes: Vec::new(),
             document_index: false,
+            footnotes_as_runs: false,
         }));
         let xml = content_of(&doc);
         // The text box closes before the table's frame opens: a frame reads

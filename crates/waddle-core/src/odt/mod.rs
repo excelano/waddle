@@ -772,6 +772,7 @@ mod tests {
             cells: None,
             footnotes: Vec::new(),
             document_index: false,
+            footnotes_as_runs: false,
         }));
         let xml = content_of(&doc);
         assert!(xml.contains(r#"<text:p text:style-name="Caption">Table 1: things</text:p>"#));

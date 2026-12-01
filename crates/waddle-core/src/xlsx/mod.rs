@@ -211,6 +211,7 @@ mod tests {
             cells: None,
             footnotes: Vec::new(),
             document_index: false,
+            footnotes_as_runs: false,
         }
     }
 
