@@ -112,7 +112,9 @@ impl Walk {
             | Node::Commented { inner, .. }
             | Node::Track { inner, .. }
             | Node::DoclangOnly(inner) => self.node(inner),
-            Node::ProvContinuation { .. } => {}
+            // Page geometry has no content to carry and is not worth a
+            // warning: the XLSX reader gives every sheet one.
+            Node::ProvContinuation { .. } | Node::PageInfo { .. } => {}
             Node::Furniture { layer, .. } => self.warn(node, Reason::Layer(layer.value())),
             Node::FurnitureText { .. } => {
                 self.warn(node, Reason::Layer(ContentLayer::Furniture.value()))
@@ -141,7 +143,6 @@ impl Walk {
             | Node::KeyValueGraph { .. }
             | Node::PictureChildren(_)
             | Node::PageBreak
-            | Node::PageInfo { .. }
             | Node::Anchor { .. }
             | Node::TextDump(_) => self.warn(node, Reason::Unsupported),
         }

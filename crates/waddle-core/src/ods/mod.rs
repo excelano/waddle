@@ -199,6 +199,20 @@ mod tests {
     }
 
     #[test]
+    fn page_geometry_is_dropped_without_a_warning() {
+        let mut doc = DoclingDocument::new("t");
+        doc.push(Node::PageInfo {
+            page_no: 1,
+            width: 1.0,
+            height: 1.0,
+        });
+        doc.push(Node::Table(table_of(vec![vec!["a"]], None)));
+        let (sheets, warnings) = sheet::collect(&doc.nodes, 127);
+        assert_eq!(sheets.len(), 1);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
     fn a_wrapper_is_written_as_what_it_wraps() {
         let mut doc = DoclingDocument::new("t");
         doc.push(Node::Prov {

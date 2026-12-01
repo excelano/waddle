@@ -126,11 +126,15 @@ impl Writer {
                     node,
                     Reason::Layer(layer.as_ref().map_or("furniture", |l| l.value())),
                 ),
-                Node::Anchor { .. } | Node::PictureChildren(_) | Node::ProvContinuation { .. } => {}
+                // Page geometry has no content to carry and is not worth a
+                // warning: every DocLang input and every deck read in has it.
+                Node::Anchor { .. }
+                | Node::PictureChildren(_)
+                | Node::ProvContinuation { .. }
+                | Node::PageInfo { .. } => {}
                 Node::CommentSection { .. }
                 | Node::KeyValueGraph { .. }
-                | Node::PageFurniture { .. }
-                | Node::PageInfo { .. } => self.warn(node, Reason::Unsupported),
+                | Node::PageFurniture { .. } => self.warn(node, Reason::Unsupported),
                 Node::Heading { .. }
                 | Node::Paragraph { .. }
                 | Node::ListText { .. }
@@ -706,6 +710,19 @@ mod tests {
         );
         assert!(xml.contains("First"));
         assert!(xml.contains("Second"));
+    }
+
+    #[test]
+    fn page_geometry_is_dropped_without_a_warning() {
+        let mut doc = DoclingDocument::new("t");
+        doc.push(Node::PageInfo {
+            page_no: 1,
+            width: 1.0,
+            height: 1.0,
+        });
+        doc.add_paragraph("one");
+        let out = write(&doc).expect("the package writes");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     }
 
     #[test]

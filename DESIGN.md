@@ -320,6 +320,7 @@ numeric suffix.
 | Chart | with data, its table as a sheet; without, dropped and reported |
 | FieldRegion | a sheet of its keys and values, as it is a table in every other target |
 | Group, Located, Prov, Commented, Track, DoclangOnly | transparent, as elsewhere |
+| PageInfo | dropped without a warning, as in ODT |
 | Everything else | dropped and reported: a spreadsheet has no cell for a heading, a paragraph, a list item, a picture, a formula or a page break |
 
 Spans are deliberately not written. The reader returns every table with
@@ -339,6 +340,7 @@ string table and no part to keep in step with one.
 | Node | XLSX |
 |---|---|
 | Table, Chart with data, FieldRegion | one worksheet, cells as inline strings at their own `A1` references, short rows padded to the widest |
+| PageInfo | dropped without a warning, as in ODS |
 | Everything else | dropped and reported, as in ODS |
 
 Two differences from ODS are worth having. Excel caps a sheet name at 31
@@ -375,6 +377,7 @@ document has one, and a document that is a deck has one per slide.
 | Picture, Chart without data | `draw:image` in a frame of its own, sized as in ODT, the caption before it; a node without bytes gets the gray PNG |
 | PageBreak | the slide boundary, and no element of its own; one with nothing written after it starts no slide |
 | Group, Located, Prov, Commented, Track, DoclangOnly | transparent, resolved before the split so a wrapper cannot become a slide boundary |
+| PageInfo | dropped without a warning, as in ODT |
 
 Text and blocks cannot share a frame: the reader takes a frame's tables and
 images from its *descendants* and its text from a `draw:text-box`, so a table
