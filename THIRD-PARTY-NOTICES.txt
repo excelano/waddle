@@ -418,7 +418,7 @@ Used by: moxcms 0.8.1, pxfm 0.1.30
 
 ================================================================================
 Apache License 2.0
-Used by: constant_time_eq 0.6.1, ryu 1.0.23
+Used by: constant_time_eq 0.6.2, ryu 1.0.23
 ================================================================================
 
 Apache License
@@ -1481,7 +1481,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: hashbrown 0.17.1
+Used by: hashbrown 0.17.2
 ================================================================================
 
 Copyright (c) 2016 Amanieu d'Antras
@@ -1705,7 +1705,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: md-5 0.11.0, sha1 0.11.0, sha2 0.11.1
+Used by: md-5 0.11.0, sha1 0.11.0, sha2 0.11.3
 ================================================================================
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -2559,7 +2559,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: anstream 1.0.0, anstyle-parse 1.0.0, anstyle-query 1.1.5, anstyle-wincon 3.0.11, anstyle 1.0.14, clap 4.6.9, clap_builder 4.6.7, clap_derive 4.6.9, clap_lex 1.1.2, colorchoice 1.0.5, is_terminal_polyfill 1.70.2, once_cell_polyfill 1.70.2
+Used by: anstream 1.0.0, anstyle-parse 1.0.0, anstyle-query 1.1.5, anstyle-wincon 3.0.11, anstyle 1.0.14, clap 4.6.10, clap_builder 4.6.10, clap_derive 4.6.9, clap_lex 1.1.2, colorchoice 1.0.5, is_terminal_polyfill 1.70.2, once_cell_polyfill 1.70.2
 ================================================================================
 
 Copyright (c) Individual contributors
@@ -2617,7 +2617,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: arrayvec 0.7.8
+Used by: arrayvec 0.7.9
 ================================================================================
 
 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
@@ -2681,7 +2681,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: zerocopy-derive 0.8.63, zerocopy 0.8.63
+Used by: zerocopy-derive 0.8.66, zerocopy 0.8.66
 ================================================================================
 
 Copyright 2023 The Fuchsia Authors
@@ -2844,7 +2844,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: crc32fast 1.5.5
+Used by: crc32fast 1.5.6
 ================================================================================
 
 MIT License
@@ -2988,7 +2988,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: chrono 0.4.45, djvu-bitmap 0.45.0, djvu-bzz 0.45.0, djvu-iff 0.45.0, djvu-iw44 0.45.0, djvu-jb2 0.45.0, djvu-pixmap 0.45.0, djvu-zp 0.45.0, docling-core 2.85.0, docling 2.85.0, windows-link 0.2.1, windows-sys 0.61.2
+Used by: chrono 0.4.45, djvu-bitmap 0.45.0, djvu-bzz 0.45.0, djvu-iff 0.45.0, djvu-iw44 0.45.0, djvu-jb2 0.45.0, djvu-pixmap 0.45.0, djvu-zp 0.45.0, docling-core 2.89.1, docling 2.89.1, windows-link 0.2.1, windows-sys 0.61.2
 ================================================================================
 
 MIT License
@@ -3041,7 +3041,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: zune-core 0.5.3, zune-jpeg 0.5.15
+Used by: zune-core 0.5.4, zune-jpeg 0.5.15
 ================================================================================
 
 MIT License
@@ -3400,7 +3400,7 @@ THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: zip 9.8.0
+Used by: zip 9.9.0
 ================================================================================
 
 The MIT License (MIT)
@@ -3511,7 +3511,7 @@ THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: aho-corasick 1.1.5, byteorder-lite 0.1.0, byteorder 1.5.0, csv-core 0.1.13, csv 1.4.0, memchr 2.8.3
+Used by: aho-corasick 1.1.5, byteorder-lite 0.1.0, byteorder 1.5.1, csv-core 0.1.13, csv 1.4.0, memchr 2.8.3
 ================================================================================
 
 The MIT License (MIT)
@@ -5186,7 +5186,7 @@ authorization of the copyright holder.
 
 ================================================================================
 zlib License
-Used by: zlib-rs 0.6.8
+Used by: zlib-rs 0.6.9
 ================================================================================
 
 (C) 2024 Trifecta Tech Foundation 
