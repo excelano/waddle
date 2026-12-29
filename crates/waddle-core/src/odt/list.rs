@@ -142,7 +142,6 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docling_core::DoclingDocument;
 
     fn item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {
         Node::ListItem {
@@ -162,11 +161,7 @@ mod tests {
 
     fn body_of(nodes: Vec<Node>) -> (String, Vec<Style>) {
         let mut writer = Writer::default();
-        let doc = DoclingDocument {
-            nodes,
-            ..DoclingDocument::new("t")
-        };
-        writer.nodes(&doc.nodes);
+        writer.nodes(&nodes);
         (writer.body, writer.lists)
     }
 

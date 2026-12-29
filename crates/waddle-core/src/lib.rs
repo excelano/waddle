@@ -5,10 +5,10 @@
 //! window; the command-line tool and any application are callers over this
 //! crate. `DESIGN.md` in the repository is the reasoning.
 //!
-//! The only docling dependency is `docling-core`, the model crate. Every
-//! match on [`Node`] in this crate is exhaustive on purpose: when docling.rs
-//! adds a variant or a field, the build fails here and the writer decides
-//! what to do with it, rather than dropping it without a word.
+//! The only docling dependency is `docling-core`, the model crate. Each
+//! writer names every variant of [`Node`] where it takes a node first, and
+//! warns about one it does not know: what docling.rs adds is reported, never
+//! dropped without a word.
 //!
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)

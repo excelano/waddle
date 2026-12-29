@@ -137,8 +137,7 @@ impl Walk {
                 node,
                 Reason::Layer(layer.as_ref().map_or("furniture", |l| l.value())),
             ),
-            // Everything a spreadsheet has no cell for. Named rather than
-            // swept up, so a variant docling.rs adds fails the build here.
+            // Everything a spreadsheet has no cell for.
             Node::Heading { .. }
             | Node::Paragraph { .. }
             | Node::ListText { .. }
@@ -159,6 +158,7 @@ impl Walk {
             | Node::PageBreak
             | Node::Anchor { .. }
             | Node::TextDump(_) => self.warn(node, Reason::Unsupported),
+            _ => self.warn(node, Reason::Unsupported),
         }
     }
 

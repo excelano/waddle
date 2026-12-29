@@ -11,8 +11,8 @@ use docling_core::{Node, PictureImage};
 /// The DocLang-style name of a node's variant: `heading`, `list_item`,
 /// `page_break`. Wrappers name themselves, not what they wrap.
 ///
-/// This match has no wildcard arm, and that is the point: a variant docling.rs
-/// adds fails the build here first.
+/// `Node` is `#[non_exhaustive]`, so a variant docling.rs adds does not fail
+/// the build. The test below reads docling-core's own source and fails instead.
 pub fn kind(node: &Node) -> &'static str {
     match node {
         Node::Heading { .. } => "heading",
@@ -48,6 +48,7 @@ pub fn kind(node: &Node) -> &'static str {
         Node::Anchor { .. } => "anchor",
         Node::DoclangOnly(_) => "doclang_only",
         Node::TextDump(_) => "text_dump",
+        _ => "unknown node",
     }
 }
 
@@ -87,6 +88,45 @@ pub(crate) fn track_lead(caption: Option<&str>, cover: Option<&PictureImage>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every variant in docling-core's source is named in [`kind`]: the build
+    /// cannot say so, because the enum is `#[non_exhaustive]`.
+    #[test]
+    fn every_variant_upstream_has_is_named() {
+        let metadata = std::process::Command::new(env!("CARGO"))
+            .args(["metadata", "--format-version", "1", "--offline"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        let metadata = String::from_utf8(metadata.stdout).unwrap();
+        let manifest = metadata
+            .split('"')
+            .find(|s| s.contains("/docling-core-") && s.ends_with("/Cargo.toml"))
+            .expect("docling-core among the dependencies");
+        let model = std::path::Path::new(manifest).with_file_name("src/document.rs");
+        let model = std::fs::read_to_string(model).unwrap();
+        let (_, body) = model.split_once("pub enum Node {\n").unwrap();
+        let (body, _) = body.split_once("\n}\n").unwrap();
+        let variants: Vec<&str> = body
+            .lines()
+            .filter_map(|l| l.strip_prefix("    "))
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()))
+            .map(|l| l.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+            .collect();
+        assert!(variants.len() > 30, "{variants:?}");
+        let (named, _) = include_str!("node.rs")
+            .split_once("=> \"unknown node\"")
+            .unwrap();
+        for variant in variants {
+            let named_here = [" {", "(", " =>"]
+                .iter()
+                .any(|after| named.contains(&format!("Node::{variant}{after}")));
+            assert!(
+                named_here,
+                "docling-core has a variant to decide: {variant}"
+            );
+        }
+    }
     use docling_core::ContentLayer;
 
     #[test]

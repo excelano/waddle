@@ -34,7 +34,7 @@ pub fn resolve(doc: &mut DoclingDocument, input: &Input) -> Vec<String> {
         Format::Json => json_sources(&input.bytes),
     };
     let mut targets = Vec::new();
-    collect(&mut doc.nodes, &mut targets);
+    collect(doc.nodes_mut(), &mut targets);
     if sources.len() != targets.len() {
         return vec![format!(
             "{} picture sources in the input and {} pictures in the document; pictures are left as placeholders",
@@ -123,8 +123,8 @@ fn json_walk(reference: &Value, root: &Value, out: &mut Vec<Option<String>>) {
 
 /// Where each picture's bytes go, in document order, wrappers entered and
 /// table cells walked row by row: a picture's image, a track's cover, and
-/// `None` for a chart, which holds no bytes. Exhaustive so a new variant is
-/// decided.
+/// `None` for a chart, which holds no bytes. A picture in a node this does not
+/// know shows as a count that differs, and nothing is paired.
 fn collect<'a>(nodes: &'a mut [Node], out: &mut Vec<Option<&'a mut Option<PictureImage>>>) {
     for node in nodes {
         match node {
@@ -153,27 +153,7 @@ fn collect<'a>(nodes: &'a mut [Node], out: &mut Vec<Option<&'a mut Option<Pictur
                     }
                 }
             }
-            Node::Heading { .. }
-            | Node::Paragraph { .. }
-            | Node::ListText { .. }
-            | Node::CheckboxItem { .. }
-            | Node::ListItem { .. }
-            | Node::Code { .. }
-            | Node::Formula { .. }
-            | Node::Caption { .. }
-            | Node::LabeledText { .. }
-            | Node::FurnitureText { .. }
-            | Node::FieldRegion { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::InlineGroup { .. }
-            | Node::CommentSection { .. }
-            | Node::PictureChildren(_)
-            | Node::PageFurniture { .. }
-            | Node::PageBreak
-            | Node::PageInfo { .. }
-            | Node::ProvContinuation { .. }
-            | Node::Anchor { .. }
-            | Node::TextDump(_) => {}
+            _ => {}
         }
     }
 }

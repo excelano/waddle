@@ -157,7 +157,7 @@ pub fn from_inline_runs(runs: &[InlineRun]) -> Vec<Run> {
             strike: r.strike,
             script: position(r.script),
             code: r.code,
-            href: None,
+            href: r.hyperlink.clone(),
         })
         .collect()
 }
@@ -214,7 +214,7 @@ fn scan(chars: &[char], style: &Run, out: &mut Vec<Run>) {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
+        if escape_at(chars, i) {
             plain.push(chars[i + 1]);
             i += 2;
             continue;
@@ -241,7 +241,7 @@ fn scan(chars: &[char], style: &Run, out: &mut Vec<Run>) {
             flush(&mut plain, style, out);
             let code: String = chars[i + 1..end].iter().collect();
             out.push(Run {
-                text: unescape_entities(&code),
+                text: unescape_entities(&code).replace("\\_", "_"),
                 code: true,
                 ..style.with_text(String::new())
             });
@@ -276,6 +276,13 @@ fn scan(chars: &[char], style: &Run, out: &mut Vec<Run>) {
         i += 1;
     }
     flush(&mut plain, style, out);
+}
+
+/// Whether an escape starts at `i`. docling writes `\_` for every underscore,
+/// in code spans too, and `\*` for the stars of a RIS document; it writes no
+/// other, so any other backslash is the document's own.
+fn escape_at(chars: &[char], i: usize) -> bool {
+    chars[i] == '\\' && matches!(chars.get(i + 1), Some('_' | '*'))
 }
 
 /// The closing `marker` for one opened just before `from`: the content must
@@ -419,10 +426,7 @@ fn decode(s: &str, backslashes: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < chars.len() {
-        if backslashes
-            && chars[i] == '\\'
-            && chars.get(i + 1).is_some_and(char::is_ascii_punctuation)
-        {
+        if backslashes && escape_at(&chars, i) {
             out.push(chars[i + 1]);
             i += 2;
             continue;
@@ -569,6 +573,55 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_docling_did_not_write_is_text() {
+        for text in [
+            r"C:\{temp\}",
+            r"\\srv\share",
+            r"repo\.git",
+            r"\[x\]",
+            r"\#1",
+        ] {
+            assert_eq!(from_markdown(text), vec![plain(text)]);
+        }
+    }
+
+    #[test]
+    fn a_link_survives_markdown_that_does_not_align() {
+        let runs = [InlineRun {
+            text: "*see* it".into(),
+            hyperlink: Some("https://x.org/".into()),
+            ..InlineRun::default()
+        }];
+        let merged = from_group("[*see* it](https://x.org/)", &runs);
+        assert_eq!(merged[0].text, "*see* it");
+        assert_eq!(merged[0].href.as_deref(), Some("https://x.org/"));
+    }
+
+    #[test]
+    fn a_paragraph_break_between_trimmed_runs_stays_one() {
+        let bold = InlineRun {
+            text: "b".into(),
+            bold: true,
+            ..InlineRun::default()
+        };
+        let after = InlineRun {
+            text: "after".into(),
+            ..InlineRun::default()
+        };
+        for (markdown, gap) in [
+            ("**b**\n\nafter", "\n\n"),
+            ("**b**  \nafter", "\n"),
+            ("**b**  after", " "),
+        ] {
+            let text: String = from_group(markdown, &[bold.clone(), after.clone()])
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect();
+            assert_eq!(text, format!("b{gap}after"), "{markdown:?}");
+        }
+    }
+
+    #[test]
     fn escapes_and_entities_decode_and_code_is_literal() {
         let runs = from_markdown(r"a\_b &amp; `x &lt; *y*` \*not bold\*");
         assert_eq!(
@@ -649,42 +702,40 @@ mod tests {
 /// text docling built from them.
 ///
 /// The runs are the text: exact characters and the underline and script
-/// that have no Markdown marker. The Markdown is where the hyperlinks are,
-/// since [`InlineRun`] has no field for one, and where the spacing between
-/// runs is when a reader trims its runs: the DOCX reader hands back `Some`,
+/// that have no Markdown marker. The Markdown is where the hyperlinks of
+/// every reader are, since only some put them on the runs, and where the
+/// spacing between runs is when a reader trims its runs: the DOCX reader hands back `Some`,
 /// `italic`, `bold` and the Markdown `Some *italic* **bold**`, while the ODF
 /// reader keeps `Some `, `italic`, ` bold`. The Markdown's own spacing is
 /// docling's, with a space at every run boundary, so it is consulted only
-/// for a paragraph whose runs carry no edge whitespace at all, and then only
-/// for whether there is whitespace between two runs and which character it
-/// starts with, never how much. The two sides are aligned character by
-/// character with whitespace set aside; link targets are copied onto the
-/// runs, and one whitespace character, the Markdown's first there, goes
-/// between two trimmed runs where the Markdown has any, so a line break
-/// between runs stays a line break. A space between two links, or
+/// for a paragraph whose runs have no edge whitespace at all. The two sides
+/// are aligned character by character with whitespace set aside; link targets
+/// are copied onto the runs, and between two trimmed runs goes what [`gap`]
+/// makes of the Markdown's whitespace there, so a line or paragraph break
+/// between runs stays one. A space between two links, or
 /// between a link and plain text, is linked only when both sides are. If
 /// the two sides do not align, the runs are used as they are.
 pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     let structured = from_inline_runs(runs);
     let scanned = from_markdown(md_text);
     // Each non-whitespace character of the Markdown: its link, and the
-    // whitespace character that follows it, if any.
-    let mut marks: Vec<(char, Option<&str>, Option<char>)> = Vec::new();
+    // whitespace that follows it.
+    let mut marks: Vec<(char, Option<&str>, String)> = Vec::new();
     for run in &scanned {
         for c in run.text.chars() {
             if c.is_whitespace() {
                 if let Some(last) = marks.last_mut() {
-                    last.2.get_or_insert(c);
+                    last.2.push(c);
                 }
             } else {
-                marks.push((c, run.href.as_deref(), None));
+                marks.push((c, run.href.as_deref(), String::new()));
             }
         }
     }
     let aligned = structured
         .iter()
         .flat_map(|r| r.text.chars().filter(|c| !c.is_whitespace()))
-        .eq(marks.iter().map(|&(c, _, _)| c));
+        .eq(marks.iter().map(|mark| mark.0));
     if !aligned {
         return structured;
     }
@@ -701,31 +752,30 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     let mut prev: Option<&str> = None;
     for run in structured {
         let gap = (trimmed && at > 0 && !run.text.starts_with(char::is_whitespace))
-            .then(|| marks[at - 1].2)
+            .then(|| gap(&marks[at - 1].2))
             .flatten()
             .filter(|_| {
                 out.last()
                     .is_some_and(|last: &Run| !last.text.ends_with(char::is_whitespace))
             });
         if let Some(gap) = gap {
-            let next = marks.get(at).and_then(|&(_, h, _)| h);
+            let next = marks.get(at).and_then(|mark| mark.1);
             let href = if prev == next { prev } else { None };
             out.push(Run {
                 href: href.map(str::to_string),
                 ..Run::default()
             });
-            out.last_mut().expect("just pushed").text.push(gap);
+            out.last_mut().expect("just pushed").text.push_str(&gap);
         }
         let mut piece = String::new();
         let mut current: Option<Option<&str>> = None;
         for c in run.text.chars() {
             let href = if c.is_whitespace() {
-                let next = marks.get(at).and_then(|&(_, h, _)| h);
+                let next = marks.get(at).and_then(|mark| mark.1);
                 if prev == next { prev } else { None }
             } else {
-                let (_, h, _) = marks[at];
                 at += 1;
-                h
+                marks[at - 1].1
             };
             if current.is_some_and(|cur| cur != href) {
                 push_piece(&mut out, &run, &mut piece, current.flatten());
@@ -737,6 +787,15 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
         push_piece(&mut out, &run, &mut piece, current.flatten());
     }
     out
+}
+
+/// What goes between two trimmed runs for the whitespace the Markdown has
+/// there: its line breaks when it has any, else one space or tab.
+fn gap(space: &str) -> Option<String> {
+    match space.matches('\n').count() {
+        0 => space.chars().next().map(String::from),
+        breaks => Some("\n".repeat(breaks)),
+    }
 }
 
 fn push_piece(out: &mut Vec<Run>, run: &Run, piece: &mut String, href: Option<&str>) {

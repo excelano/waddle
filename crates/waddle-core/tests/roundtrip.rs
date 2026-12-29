@@ -122,6 +122,21 @@ fn assert_opens_in_writer(name: &str, bytes: &[u8]) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The document's nodes with their page geometry set aside.
+fn text_nodes(doc: &DoclingDocument) -> Vec<Node> {
+    fn bare(node: &Node) -> &Node {
+        match node {
+            Node::Prov { inner, .. } | Node::Located { inner, .. } => bare(inner),
+            node => node,
+        }
+    }
+    doc.nodes()
+        .iter()
+        .filter(|n| !matches!(n, Node::PageInfo { .. }))
+        .map(|n| bare(n).clone())
+        .collect()
+}
+
 fn squeezed(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -133,7 +148,8 @@ fn assert_fixed_point(back: &DoclingDocument) {
 fn assert_fixed_point_for(target: Target, back: &DoclingDocument) {
     let (again, _) = trip(target, back);
     assert_eq!(
-        again.nodes, back.nodes,
+        again.nodes(),
+        back.nodes(),
         "a second {target} trip changes the document"
     );
 }
@@ -155,30 +171,30 @@ fn headings_and_a_markdown_paragraph() {
         squeezed(&doc.export_to_markdown())
     );
     assert_eq!(
-        back.nodes[0],
+        back.nodes()[0],
         Node::Heading {
             level: 1,
             text: "Report".into()
         }
     );
     assert_eq!(
-        back.nodes[1],
+        back.nodes()[1],
         Node::Heading {
             level: 2,
             text: "Intro".into()
         }
     );
     assert_eq!(
-        back.nodes[2],
+        back.nodes()[2],
         Node::Heading {
             level: 3,
             text: "Detail".into()
         }
     );
-    let Node::InlineGroup { runs, .. } = &back.nodes[3] else {
+    let Node::InlineGroup { runs, .. } = &back.nodes()[3] else {
         panic!(
             "formatted paragraph reads back as runs, got {:?}",
-            back.nodes[3]
+            back.nodes()[3]
         );
     };
     let texts: Vec<(&str, bool, bool)> = runs
@@ -188,14 +204,15 @@ fn headings_and_a_markdown_paragraph() {
     assert_eq!(
         texts,
         vec![
-            ("See ", false, false),
+            ("See", false, false),
             ("the spec", false, false),
-            (" for ", false, false),
+            ("for", false, false),
             ("details", true, false),
-            (", ", false, false),
+            (",", false, false),
             ("emphasis", false, true),
-            (" and a_name & more.", false, false),
-        ]
+            ("and a_name & more.", false, false),
+        ],
+        "the reader trims its runs and keeps their spacing in the Markdown"
     );
     assert_fixed_point(&back);
 }
@@ -241,9 +258,9 @@ fn structured_runs_keep_underline_and_script_and_their_link() {
     let (back, _) = odt_trip(&doc);
     let Node::InlineGroup {
         runs: got, md_text, ..
-    } = &back.nodes[0]
+    } = &back.nodes()[0]
     else {
-        panic!("got {:?}", back.nodes[0]);
+        panic!("got {:?}", back.nodes()[0]);
     };
     let shape: Vec<(&str, Script, bool, bool)> = got
         .iter()
@@ -254,11 +271,10 @@ fn structured_runs_keep_underline_and_script_and_their_link() {
         vec![
             ("H", Script::Baseline, false, false),
             ("2", Script::Sub, false, false),
-            ("O is ", Script::Baseline, false, false),
+            ("O is", Script::Baseline, false, false),
             ("underlined", Script::Baseline, true, false),
-            (" and ", Script::Baseline, false, false),
+            ("and", Script::Baseline, false, false),
             ("struck", Script::Baseline, false, true),
-            (" ", Script::Baseline, false, false),
             ("here", Script::Baseline, false, false),
         ]
     );
@@ -266,6 +282,7 @@ fn structured_runs_keep_underline_and_script_and_their_link() {
         md_text.contains("[here](https://example.com/)"),
         "{md_text}"
     );
+    assert!(md_text.starts_with("H2O is"), "{md_text}");
     assert_fixed_point(&back);
 }
 
@@ -291,7 +308,7 @@ fn wrappers_are_transparent_and_layers_are_dropped() {
     });
     let (back, out) = odt_trip(&doc);
     assert_eq!(
-        back.nodes,
+        back.nodes(),
         vec![Node::Paragraph {
             text: "kept".into()
         }]
@@ -419,14 +436,19 @@ fn a_labelled_text_with_a_level_is_a_heading() {
         let (back, out) = trip(target, &doc);
         assert!(out.warnings.is_empty(), "{target:?}: {:?}", out.warnings);
         let titles = back
-            .nodes
+            .nodes()
             .iter()
             .filter(|n| match n {
-                Node::Located { inner, .. } => matches!(**inner, Node::Heading { level: 1, .. }),
-                n => matches!(n, Node::Heading { level: 1, .. }),
+                Node::Located { inner, .. } => {
+                    matches!(
+                        *inner.labeled_as_paragraph(),
+                        Node::Heading { level: 1, .. }
+                    )
+                }
+                n => matches!(*n.labeled_as_paragraph(), Node::Heading { level: 1, .. }),
             })
             .count();
-        assert_eq!(titles, 2, "{target:?}: {:?}", back.nodes);
+        assert_eq!(titles, 2, "{target:?}: {:?}", back.nodes());
     }
 }
 
@@ -538,7 +560,7 @@ fn docx_keeps_a_pictures_alt_text_and_only_that() {
     })));
     let (back, _) = docx_trip(&doc);
     let descriptions: Vec<Option<PictureDescription>> = back
-        .nodes
+        .nodes()
         .iter()
         .map(|node| match node {
             Node::Picture { description, .. } => description.clone(),
@@ -583,7 +605,7 @@ fn lists_come_back_nested_numbered_and_started() {
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     type Shape<'a> = (bool, u64, bool, u8, &'a str, Option<&'a str>);
     let shape: Vec<Shape> = back
-        .nodes
+        .nodes()
         .iter()
         .map(|n| match n {
             Node::ListItem {
@@ -610,10 +632,10 @@ fn lists_come_back_nested_numbered_and_started() {
         vec![
             (true, 3, true, 0, "three **bold**", Some("3.")),
             (true, 4, false, 0, "four", Some("4.")),
-            (false, 0, true, 1, "a bullet under four", None),
-            (false, 0, false, 1, "another", None),
+            (false, 1, true, 1, "a bullet under four", None),
+            (false, 2, false, 1, "another", None),
             (true, 5, false, 0, "five", Some("5.")),
-            (false, 0, true, 0, "a new bullet list", None),
+            (false, 1, true, 0, "a new bullet list", None),
         ]
     );
     assert_fixed_point(&back);
@@ -655,29 +677,36 @@ fn a_table_keeps_its_grid_spans_and_caption_text() {
         footnotes: Vec::new(),
         document_index: false,
         footnotes_as_runs: false,
+        exact_cell_boxes: None,
     }));
     let (back, out) = odt_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     assert_eq!(
-        back.nodes[0],
+        back.nodes()[0],
         Node::Paragraph {
             text: "Table 1: quarters".into()
         },
         "the caption reads back as a paragraph before the table (DESIGN.md §6)"
     );
-    let Node::Table(table) = &back.nodes[1] else {
-        panic!("{:?}", back.nodes[1]);
+    let Node::Table(table) = &back.nodes()[1] else {
+        panic!("{:?}", back.nodes()[1]);
     };
     assert_eq!(table.rows, doc_table(&doc).rows);
     let structure = table.structure.as_ref().expect("structure");
     assert_eq!(structure.col_continuation[1], vec![false, false, true]);
     assert_eq!(structure.row_continuation[3], vec![true, false, false]);
-    assert_eq!(structure.header_row, vec![true, false, false, false]);
+    let header: Vec<bool> = table
+        .derive_cells()
+        .iter()
+        .map(|c| c.column_header)
+        .collect();
+    assert_eq!(header.iter().filter(|h| **h).count(), 3, "{header:?}");
+    assert!(header[..3].iter().all(|h| *h), "{header:?}");
     assert_fixed_point(&back);
 }
 
 fn doc_table(doc: &DoclingDocument) -> &docling_core::Table {
-    match &doc.nodes[0] {
+    match &doc.nodes()[0] {
         Node::Table(t) => t,
         other => panic!("{other:?}"),
     }
@@ -703,7 +732,7 @@ fn pictures_with_and_without_bytes_come_back_as_pictures() {
         out.warnings[0].to_string(),
         "picture: written as a placeholder"
     );
-    let kinds: Vec<&str> = back.nodes.iter().map(waddle_core::node::kind).collect();
+    let kinds: Vec<&str> = back.nodes().iter().map(waddle_core::node::kind).collect();
     assert_eq!(kinds, vec!["paragraph", "picture", "picture", "paragraph"]);
     assert_fixed_point(&back);
 }
@@ -737,7 +766,7 @@ fn docx_writes_an_svg_picture_with_a_png_in_front() {
     let (back, out) = docx_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let image = back
-        .nodes
+        .nodes()
         .iter()
         .find_map(|n| match n {
             Node::Picture { image, .. } => image.clone(),
@@ -801,7 +830,7 @@ fn a_picture_keeps_its_displayed_size() {
     for target in [Target::Odt, Target::Docx] {
         let (back, _) = trip(target, &doc);
         let sizes: Vec<[f32; 2]> = back
-            .nodes
+            .nodes()
             .iter()
             .filter_map(|n| match n {
                 Node::Picture { image, .. } => image.as_ref()?.display_size,
@@ -840,7 +869,7 @@ fn code_checkbox_and_page_break_degrade_as_documented() {
     let (back, out) = odt_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     assert_eq!(
-        back.nodes,
+        back.nodes(),
         vec![
             Node::Paragraph {
                 text: "fn main() {\n    println!(\"hi\");\n}".into()
@@ -874,7 +903,7 @@ fn docx_headings_and_a_markdown_paragraph() {
         squeezed(&doc.export_to_markdown())
     );
     assert_eq!(
-        back.nodes[..3],
+        back.nodes()[..3],
         [
             Node::Heading {
                 level: 1,
@@ -890,8 +919,8 @@ fn docx_headings_and_a_markdown_paragraph() {
             },
         ]
     );
-    let Node::InlineGroup { runs, md_text, .. } = &back.nodes[3] else {
-        panic!("{:?}", back.nodes[3]);
+    let Node::InlineGroup { runs, md_text, .. } = &back.nodes()[3] else {
+        panic!("{:?}", back.nodes()[3]);
     };
     assert!(
         md_text.contains("[the spec](https://example.com/spec)"),
@@ -937,8 +966,8 @@ fn docx_structured_runs_keep_underline_and_script() {
     let mut doc = DoclingDocument::new("t");
     doc.push(inline_paragraph_node(md, runs, false));
     let (back, _) = docx_trip(&doc);
-    let Node::InlineGroup { runs: got, .. } = &back.nodes[0] else {
-        panic!("{:?}", back.nodes[0]);
+    let Node::InlineGroup { runs: got, .. } = &back.nodes()[0] else {
+        panic!("{:?}", back.nodes()[0]);
     };
     let shape: Vec<(&str, Script, bool, bool)> = got
         .iter()
@@ -970,7 +999,7 @@ fn docx_lists_come_back_numbered_nested_and_started() {
     let (back, out) = docx_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let shape: Vec<(bool, u64, u8, &str, Option<&str>)> = back
-        .nodes
+        .nodes()
         .iter()
         .map(|n| match n {
             Node::ListItem {
@@ -989,10 +1018,10 @@ fn docx_lists_come_back_numbered_nested_and_started() {
         vec![
             (true, 3, 0, "three **bold**", Some("3.")),
             (true, 4, 0, "four", Some("4.")),
-            (false, 0, 1, "a bullet under four", None),
-            (false, 0, 1, "another", None),
+            (false, 1, 1, "a bullet under four", None),
+            (false, 2, 1, "another", None),
             (true, 5, 0, "five", Some("5.")),
-            (false, 0, 0, "a new bullet list", None),
+            (false, 1, 0, "a new bullet list", None),
         ]
     );
     assert_fixed_point_for(Target::Docx, &back);
@@ -1034,6 +1063,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
         footnotes: Vec::new(),
         document_index: false,
         footnotes_as_runs: false,
+        exact_cell_boxes: None,
     }));
     doc.push(Node::Picture {
         caption: Some("Figure 1".into()),
@@ -1058,7 +1088,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
     doc.add_paragraph("next page");
     let (back, out) = docx_trip(&doc);
     assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
-    let kinds: Vec<&str> = back.nodes.iter().map(waddle_core::node::kind).collect();
+    let kinds: Vec<&str> = back.nodes().iter().map(waddle_core::node::kind).collect();
     assert_eq!(
         kinds,
         vec![
@@ -1068,12 +1098,11 @@ fn docx_tables_pictures_code_and_checkboxes() {
             "picture",
             "code",
             "checkbox_item",
-            "paragraph",
             "paragraph"
         ],
-        "caption, table, caption, picture, code, checkbox, the page break as an empty paragraph, text"
+        "caption, table, caption, picture, code, checkbox, text; the reader takes nothing from a page break"
     );
-    let Node::Table(table) = &back.nodes[1] else {
+    let Node::Table(table) = &back.nodes()[1] else {
         panic!()
     };
     assert_eq!(table.rows, doc_table(&doc).rows);
@@ -1081,7 +1110,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
     assert_eq!(structure.col_continuation[1], vec![false, false, true]);
     assert_eq!(structure.row_continuation[3], vec![true, false, false]);
     assert_eq!(
-        back.nodes[4],
+        back.nodes()[4],
         Node::Code {
             // The reader guesses the language from the code.
             language: Some("Rust".into()),
@@ -1091,7 +1120,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
         }
     );
     assert_eq!(
-        back.nodes[5],
+        back.nodes()[5],
         Node::CheckboxItem {
             checked: true,
             text: "done".into()
@@ -1125,18 +1154,19 @@ fn ods_tables_come_back_as_tables_and_prose_is_reported() {
         footnotes: Vec::new(),
         document_index: false,
         footnotes_as_runs: false,
+        exact_cell_boxes: None,
     }));
     let (back, out) = ods_trip(&doc);
 
-    let tables: Vec<&docling_core::Table> = back
-        .nodes
+    let nodes = text_nodes(&back);
+    let tables: Vec<&docling_core::Table> = nodes
         .iter()
         .filter_map(|n| match n {
             Node::Table(t) => Some(t),
             _ => None,
         })
         .collect();
-    assert_eq!(tables.len(), 1, "{:?}", back.nodes);
+    assert_eq!(tables.len(), 1, "{:?}", back.nodes());
     assert_eq!(tables[0].rows.len(), 3);
     assert_eq!(tables[0].rows[0], vec!["Quarter", "Revenue"]);
     assert_eq!(tables[0].rows[2], vec!["Q2", "150"]);
@@ -1171,14 +1201,14 @@ fn ods_splits_a_table_on_a_blank_row() {
         footnotes: Vec::new(),
         document_index: false,
         footnotes_as_runs: false,
+        exact_cell_boxes: None,
     }));
     let (back, _) = ods_trip(&doc);
-    let tables = back
-        .nodes
+    let tables = text_nodes(&back)
         .iter()
         .filter(|n| matches!(n, Node::Table(_)))
         .count();
-    assert_eq!(tables, 2, "{:?}", back.nodes);
+    assert_eq!(tables, 2, "{:?}", back.nodes());
 }
 
 /// The slide rule, through the reader that settles it: a level 1 heading
@@ -1196,7 +1226,7 @@ fn odp_slides_split_on_level_one_headings_and_come_back() {
     let (back, _) = trip(Target::Odp, &doc);
 
     let headings: Vec<(u8, &str)> = back
-        .nodes
+        .nodes()
         .iter()
         .filter_map(|n| match n {
             Node::Heading { level, text } => Some((*level, text.as_str())),
@@ -1211,10 +1241,10 @@ fn odp_slides_split_on_level_one_headings_and_come_back() {
             (2, "A sub-heading"),
         ],
         "{:?}",
-        back.nodes
+        back.nodes()
     );
     let paragraphs: Vec<&str> = back
-        .nodes
+        .nodes()
         .iter()
         .filter_map(|n| match n {
             Node::Paragraph { text } => Some(text.as_str()),
@@ -1235,14 +1265,14 @@ fn odp_an_untitled_slide_comes_back_named() {
     doc.add_paragraph("after");
     let (back, _) = trip(Target::Odp, &doc);
     let headings: Vec<&str> = back
-        .nodes
+        .nodes()
         .iter()
         .filter_map(|n| match n {
             Node::Heading { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(headings, vec!["Slide 1", "Slide 2"], "{:?}", back.nodes);
+    assert_eq!(headings, vec!["Slide 1", "Slide 2"], "{:?}", back.nodes());
 }
 
 fn read_doclang(doclang: &str) -> DoclingDocument {
@@ -1269,26 +1299,24 @@ fn a_link_read_from_doclang_is_written_as_a_link() {
   <text>See <text><href uri="https://example.com/b"/>the spec</text> for more.</text>
 </doclang>"#,
     );
-    let texts: Vec<&Node> = doc
-        .nodes
-        .iter()
-        .filter(|n| !matches!(n, Node::PageInfo { .. }))
-        .collect();
+    let nodes = text_nodes(&doc);
     assert_eq!(
-        texts,
-        [
-            &Node::Heading {
-                level: 2,
-                text: "[Linked heading](https://example.com/h)".into()
-            },
-            &Node::Paragraph {
-                text: "[Whole paragraph](https://example.com/a)".into()
-            },
-            &Node::Paragraph {
-                text: "See [the spec](https://example.com/b) for more.".into()
-            },
-        ]
+        *nodes[0].labeled_as_paragraph(),
+        Node::Heading {
+            level: 2,
+            text: "[Linked heading](https://example.com/h)".into()
+        }
     );
+    assert_eq!(
+        *nodes[1].labeled_as_paragraph(),
+        Node::Paragraph {
+            text: "[Whole paragraph](https://example.com/a)".into()
+        }
+    );
+    let Node::InlineGroup { md_text, .. } = &nodes[2] else {
+        panic!("{:?}", nodes[2]);
+    };
+    assert_eq!(md_text, "See [the spec](https://example.com/b) for more.");
 
     let (back, out) = odt_trip(&doc);
     let content = package_part(&out.bytes, "content.xml");
@@ -1326,9 +1354,8 @@ fn a_link_read_from_doclang_is_written_as_a_link() {
 }
 
 /// docling.rs #1207: a paragraph threaded across a page boundary reads
-/// back as one paragraph, with the reader's `PageBreak` after it. The
-/// writers give one paragraph with its text once, and no page break, since
-/// nothing follows it.
+/// back as one paragraph. The writers give one paragraph with its text once,
+/// and no page break.
 #[test]
 fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
     let doc = read_doclang(
@@ -1347,10 +1374,7 @@ fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
 </doclang>"#,
     );
     let whole = "This paragraph starts on page one and continues on page two.";
-    assert_eq!(
-        doc.nodes[..2],
-        [Node::Paragraph { text: whole.into() }, Node::PageBreak]
-    );
+    assert_eq!(text_nodes(&doc)[0], Node::Paragraph { text: whole.into() });
 
     let (back, out) = odt_trip(&doc);
     let content = package_part(&out.bytes, "content.xml");
@@ -1360,13 +1384,13 @@ fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
         !content.contains(r#"text:style-name="Pbreak""#),
         "{content}"
     );
-    assert_eq!(back.nodes, [Node::Paragraph { text: whole.into() }]);
+    assert_eq!(back.nodes(), [Node::Paragraph { text: whole.into() }]);
 
     let (back, out) = docx_trip(&doc);
     let body = package_part(&out.bytes, "word/document.xml");
     assert_eq!(body.matches("<w:p>").count(), 1, "{body}");
     assert!(!body.contains(r#"w:type="page""#), "{body}");
-    assert_eq!(back.nodes, [Node::Paragraph { text: whole.into() }]);
+    assert_eq!(back.nodes(), [Node::Paragraph { text: whole.into() }]);
 
     let out = odp::write(&doc).expect("the package writes");
     let content = package_part(&out.bytes, "content.xml");

@@ -36,7 +36,7 @@ const STYLES: &str = include_str!("styles.xml");
 /// Write `doc` as an ODP package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer::default();
-    writer.document(&doc.nodes);
+    writer.document(doc.nodes());
     let content = writer.content();
     let manifest = writer.manifest();
     let mut parts = vec![
@@ -171,6 +171,7 @@ impl Writer {
                 | Node::Table(_)
                 | Node::Picture { .. }
                 | Node::Chart { .. } => out.push(Cow::Borrowed(node)),
+                _ => self.warn(node, Reason::Unsupported),
             }
         }
     }
@@ -257,35 +258,7 @@ impl Writer {
                     self.paragraph(&inline::from_markdown(&line));
                 }
             }
-            Node::Heading { .. }
-            | Node::Paragraph { .. }
-            | Node::ListText { .. }
-            | Node::CheckboxItem { .. }
-            | Node::ListItem { .. }
-            | Node::Code { .. }
-            | Node::Formula { .. }
-            | Node::Caption { .. }
-            | Node::LabeledText { .. }
-            | Node::InlineGroup { .. }
-            | Node::ScriptText { .. }
-            | Node::TextDump(_)
-            | Node::PageBreak
-            | Node::Group { .. }
-            | Node::Located { .. }
-            | Node::Prov { .. }
-            | Node::Commented { .. }
-            | Node::Track { .. }
-            | Node::TrackItem { .. }
-            | Node::DoclangOnly(_)
-            | Node::Furniture { .. }
-            | Node::FurnitureText { .. }
-            | Node::CommentSection { .. }
-            | Node::PageFurniture { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PictureChildren(_)
-            | Node::PageInfo { .. }
-            | Node::ProvContinuation { .. }
-            | Node::Anchor { .. } => {}
+            _ => {}
         }
     }
 
@@ -326,7 +299,7 @@ impl Writer {
         self.body.push_str("</draw:text-box></draw:frame>\n");
     }
 
-    /// A table, a chart or a picture in its own frame. Exhaustive; the text
+    /// A table, a chart or a picture in its own frame. The text
     /// nodes never reach here, because `takes_own_frame` sent them elsewhere.
     fn block_frame(&mut self, node: &Node) {
         match node {
@@ -369,40 +342,12 @@ impl Writer {
                     ..Table::default()
                 });
             }
-            Node::Heading { .. }
-            | Node::Paragraph { .. }
-            | Node::ListText { .. }
-            | Node::CheckboxItem { .. }
-            | Node::ListItem { .. }
-            | Node::Code { .. }
-            | Node::Formula { .. }
-            | Node::Caption { .. }
-            | Node::LabeledText { .. }
-            | Node::InlineGroup { .. }
-            | Node::ScriptText { .. }
-            | Node::TextDump(_)
-            | Node::PageBreak
-            | Node::Group { .. }
-            | Node::Located { .. }
-            | Node::Prov { .. }
-            | Node::Commented { .. }
-            | Node::Track { .. }
-            | Node::TrackItem { .. }
-            | Node::DoclangOnly(_)
-            | Node::Furniture { .. }
-            | Node::FurnitureText { .. }
-            | Node::CommentSection { .. }
-            | Node::PageFurniture { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PictureChildren(_)
-            | Node::PageInfo { .. }
-            | Node::ProvContinuation { .. }
-            | Node::Anchor { .. } => {}
+            _ => {}
         }
     }
 
-    /// The nodes a slide's text box can hold. Exhaustive on purpose; the
-    /// variants handled by the caller are unreachable here and say so.
+    /// The nodes a slide's text box can hold. The variants the
+    /// caller handles never reach here.
     fn text_node(&mut self, node: &Node) {
         match node {
             // Level 1 opened this slide and is its title, so a heading
@@ -458,27 +403,7 @@ impl Writer {
             }
             // A page break is the slide boundary itself and never reaches a
             // text box; the rest are resolved or reported before the split.
-            Node::PageBreak
-            | Node::Table(_)
-            | Node::Chart { .. }
-            | Node::Picture { .. }
-            | Node::FieldRegion { .. }
-            | Node::Group { .. }
-            | Node::Located { .. }
-            | Node::Prov { .. }
-            | Node::Commented { .. }
-            | Node::Track { .. }
-            | Node::TrackItem { .. }
-            | Node::DoclangOnly(_)
-            | Node::Furniture { .. }
-            | Node::FurnitureText { .. }
-            | Node::CommentSection { .. }
-            | Node::PageFurniture { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PictureChildren(_)
-            | Node::PageInfo { .. }
-            | Node::ProvContinuation { .. }
-            | Node::Anchor { .. } => {}
+            _ => {}
         }
     }
 
@@ -624,40 +549,8 @@ fn split<'a>(nodes: &'a [Cow<'a, Node>]) -> Vec<Slide<'a>> {
             }),
             Node::PageBreak => slides.push(Slide::default()),
             // Everything else belongs to the slide that is open, and opens
-            // the first one if none is. Spelled out so a variant docling.rs
-            // adds is decided here rather than landing on a slide by default.
-            Node::Heading { .. }
-            | Node::Paragraph { .. }
-            | Node::ListText { .. }
-            | Node::CheckboxItem { .. }
-            | Node::ListItem { .. }
-            | Node::Code { .. }
-            | Node::Formula { .. }
-            | Node::Caption { .. }
-            | Node::LabeledText { .. }
-            | Node::FieldRegion { .. }
-            | Node::InlineGroup { .. }
-            | Node::ScriptText { .. }
-            | Node::TextDump(_)
-            | Node::Table(_)
-            | Node::Picture { .. }
-            | Node::Chart { .. }
-            | Node::Group { .. }
-            | Node::Located { .. }
-            | Node::Prov { .. }
-            | Node::Commented { .. }
-            | Node::Track { .. }
-            | Node::TrackItem { .. }
-            | Node::DoclangOnly(_)
-            | Node::Furniture { .. }
-            | Node::FurnitureText { .. }
-            | Node::CommentSection { .. }
-            | Node::PageFurniture { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PictureChildren(_)
-            | Node::PageInfo { .. }
-            | Node::ProvContinuation { .. }
-            | Node::Anchor { .. } => {
+            // the first one if none is.
+            _ => {
                 if slides.is_empty() {
                     slides.push(Slide::default());
                 }
@@ -672,40 +565,10 @@ fn split<'a>(nodes: &'a [Cow<'a, Node>]) -> Vec<Slide<'a>> {
 /// text box: the reader reads a table and an image from a frame's descendants
 /// and text from a `draw:text-box`, so the two cannot share one frame.
 fn takes_own_frame(node: &Node) -> bool {
-    match node {
-        Node::Table(_) | Node::Picture { .. } | Node::Chart { .. } | Node::FieldRegion { .. } => {
-            true
-        }
-        Node::Heading { .. }
-        | Node::Paragraph { .. }
-        | Node::ListText { .. }
-        | Node::CheckboxItem { .. }
-        | Node::ListItem { .. }
-        | Node::Code { .. }
-        | Node::Formula { .. }
-        | Node::Caption { .. }
-        | Node::LabeledText { .. }
-        | Node::InlineGroup { .. }
-        | Node::ScriptText { .. }
-        | Node::TextDump(_)
-        | Node::PageBreak
-        | Node::Group { .. }
-        | Node::Located { .. }
-        | Node::Prov { .. }
-        | Node::Commented { .. }
-        | Node::Track { .. }
-        | Node::TrackItem { .. }
-        | Node::DoclangOnly(_)
-        | Node::Furniture { .. }
-        | Node::FurnitureText { .. }
-        | Node::CommentSection { .. }
-        | Node::PageFurniture { .. }
-        | Node::KeyValueGraph { .. }
-        | Node::PictureChildren(_)
-        | Node::PageInfo { .. }
-        | Node::ProvContinuation { .. }
-        | Node::Anchor { .. } => false,
-    }
+    matches!(
+        node,
+        Node::Table(_) | Node::Picture { .. } | Node::Chart { .. } | Node::FieldRegion { .. }
+    )
 }
 
 #[cfg(test)]
@@ -715,7 +578,7 @@ mod tests {
 
     fn content_of(doc: &DoclingDocument) -> String {
         let mut writer = Writer::default();
-        writer.document(&doc.nodes);
+        writer.document(doc.nodes());
         writer.content()
     }
 
@@ -789,6 +652,7 @@ mod tests {
             footnotes: Vec::new(),
             document_index: false,
             footnotes_as_runs: false,
+            exact_cell_boxes: None,
         }));
         let xml = content_of(&doc);
         // The text box closes before the table's frame opens: a frame reads

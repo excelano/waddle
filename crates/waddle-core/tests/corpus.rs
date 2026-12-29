@@ -189,9 +189,14 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
             Node::Picture { caption, .. } => out.extend(caption.clone().map(Piece::from)),
             // A standalone caption is a paragraph of its own, so its text
             // comes back like any other paragraph's.
-            Node::Caption { text, .. } | Node::LabeledText { text, .. } => {
-                out.push(text.clone().into())
-            }
+            Node::Caption { text, .. } => out.push(text.clone().into()),
+            // Its link and level are beside its text, as an inline group's
+            // link is in its Markdown.
+            Node::LabeledText { .. } => body_text(
+                std::slice::from_ref(node.labeled_as_paragraph().as_ref()),
+                out,
+                anchors,
+            ),
             Node::Group {
                 layer: None,
                 children,
@@ -230,6 +235,7 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
                 anchors.insert(id.clone());
             }
             Node::PageBreak => {}
+            other => panic!("a node to decide: {other:?}"),
         }
     }
 }
@@ -367,7 +373,7 @@ fn docx_placeholder() -> &'static str {
             write(Target::Docx, &doc).unwrap(),
         )
         .unwrap();
-        let image = back.nodes.iter().find_map(|n| {
+        let image = back.nodes().iter().find_map(|n| {
             if let Node::Picture { image, .. } = n {
                 image.clone()
             } else {
@@ -421,10 +427,9 @@ fn one_cell(target: Target, table: &docling_core::Table) -> bool {
     target == Target::Docx && table.rows.len() == 1 && table.rows[0].len() == 1
 }
 
-/// Every arm is spelled out: a variant docling.rs adds must fail the build
-/// here and be decided, as it does in the writers. A wildcard once counted a
-/// provenance-wrapped table as no table at all, and the corpus reported it as
-/// a round-trip diff rather than a compile error.
+/// Every variant is spelled out and an unknown one panics: a wildcard once
+/// counted a provenance-wrapped table as no table at all, and the corpus
+/// reported it as a round-trip diff.
 fn count(nodes: &[Node], want: Want, target: Target) -> usize {
     nodes
         .iter()
@@ -499,6 +504,7 @@ fn count(nodes: &[Node], want: Want, target: Target) -> usize {
             | Node::KeyValueGraph { .. }
             | Node::PictureChildren(_)
             | Node::TextDump(_) => 0,
+            other => panic!("a node to decide: {other:?}"),
         })
         .sum()
 }
@@ -579,9 +585,9 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
 
     let mut pieces = Vec::new();
     let mut anchors = HashSet::new();
-    body_text(&doc.nodes, &mut pieces, &mut anchors);
+    body_text(doc.nodes(), &mut pieces, &mut anchors);
     let mut back_pieces = Vec::new();
-    body_text(&back.nodes, &mut back_pieces, &mut HashSet::new());
+    body_text(back.nodes(), &mut back_pieces, &mut HashSet::new());
     let haystack = words(
         &back_pieces
             .iter()
@@ -610,15 +616,15 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         ));
     }
     let (tables, tables_back) = (
-        count(&doc.nodes, Want::Tables, target),
-        count(&back.nodes, Want::Tables, target),
+        count(doc.nodes(), Want::Tables, target),
+        count(back.nodes(), Want::Tables, target),
     );
     if tables != tables_back && !sparse_in_a_sheet(target, &name) {
         problems.push(format!("{tables} tables in, {tables_back} out"));
     }
     let (pictures, pictures_back) = (
-        count(&doc.nodes, Want::Pictures, target),
-        count(&back.nodes, Want::Pictures, target),
+        count(doc.nodes(), Want::Pictures, target),
+        count(back.nodes(), Want::Pictures, target),
     );
     if pictures != pictures_back && keeps_prose(target) {
         problems.push(format!("{pictures} pictures in, {pictures_back} out"));
@@ -626,7 +632,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     // Every picture is written with bytes, its own or the placeholder's, so
     // every picture comes back with data; an SVG does from DOCX only through
     // the PNG the writer puts in front of it.
-    let with_data_back = count(&back.nodes, Want::PicturesWithData, target);
+    let with_data_back = count(back.nodes(), Want::PicturesWithData, target);
     if with_data_back != pictures_back && keeps_prose(target) && svg_comes_back(target) {
         problems.push(format!(
             "{} of {pictures_back} pictures came back without data",
@@ -642,11 +648,11 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
             seen
         }
     };
-    let same = again.nodes.len() == back.nodes.len()
+    let same = again.nodes().len() == back.nodes().len()
         && again
-            .nodes
+            .nodes()
             .iter()
-            .zip(&back.nodes)
+            .zip(back.nodes())
             .all(|(a, b)| second(a) == second(b));
     if !same
         && !sparse_in_a_sheet(target, &name)
@@ -654,14 +660,15 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         && !ampersand_links_in_docx(target, &name)
     {
         let first = again
-            .nodes
+            .nodes()
             .iter()
-            .zip(&back.nodes)
+            .zip(back.nodes())
             .position(|(a, b)| second(a) != second(b))
             .map_or(String::from("node count differs"), |i| {
                 format!(
                     "first at node {i}: {:?} became {:?}",
-                    back.nodes[i], again.nodes[i]
+                    back.nodes()[i],
+                    again.nodes()[i]
                 )
                 .chars()
                 .take(300)

@@ -136,11 +136,17 @@ lines in `xml.rs`. The static parts, `styles.xml` and the manifest, are
 files included at compile time and edited as XML.
 
 **Keeping up with docling.rs.** It releases several times a week and has
-changed the document model inside a minor release: between 1.35 and 1.36 the
-`Group` variant gained two fields and `CommentSection` gained one, which breaks
-any exhaustive match. Two rules follow. The writers match `Node` exhaustively
-with no wildcard arm, so a new variant or field upstream fails the build here
-rather than being dropped silently, and the compile error is the notification.
+changed the document model inside a minor release. The writers read the flat
+node list, `DoclingDocument::nodes()`, which is what docling's own Markdown,
+LaTeX and Typst writers read. docling-core documents its item tree as the
+public model and hides the node list from its docs, and says there that the
+list may change without notice. The list is still the right input here: it has
+the explicit page breaks, which the tree has no item for, and it holds inline
+runs, list markers and rich cells already resolved per source format, by rules
+a tree walk here would have to repeat. `Node` is `#[non_exhaustive]`, so a new
+variant does not fail the build. Two rules follow. Each writer names every
+variant where it takes a node first and warns about an unknown one, and a test
+reads docling-core's source and fails on a variant `node::kind` does not name.
 And `ci.yml` carries a weekly job that lifts both docling requirements to
 the newest 2.x release and runs `cargo update -p docling -p docling-core`
 before building, then opens an issue when that build breaks; it does not run
@@ -202,7 +208,7 @@ construct none.
 Markdown parser is the wrong tool: a paragraph string is inline by definition,
 and a parser reads block structure, raw HTML and entities into it. So
 `inline.rs` is a scanner of the dialect docling emits and nothing more: `***`, `**`, `*`, `~~`, backticks,
-`[text](url)`, backslash escapes and the HTML entities docling writes for
+`[text](url)`, the two backslash escapes docling writes, `\_` and `\*`, and the HTML entities docling writes for
 `&`, `<` and `>`, with CommonMark's rule that a marker opens against
 non-space and closes after it, so that `2 * 3 ** 4` stays arithmetic. An
 image reference, `![alt](src)`, is one the reader could not resolve and left in
@@ -212,17 +218,13 @@ before a link.
 A node that carries structured runs also carries the Markdown docling built
 from them, and each side knows something the other does not. The runs have
 the exact characters and the underline and script that have no marker; the
-Markdown has the hyperlinks, since `InlineRun` has no field for one. Whose
-spacing to trust depends on the reader: the ODF reader keeps a paragraph's
-spaces in its runs, while
-the DOCX and HTML readers trim every run and join them with single spaces
-in the Markdown, so that "the runs are the text" glued a Word document's
-words together. The Markdown's own spacing is docling's, with a space at
-every run boundary whether or not one was there. So the runs are the text,
+Markdown has the hyperlinks of every reader, where only some name them on the
+runs. The readers trim every run and keep the source's own spacing in the
+Markdown, so that "the runs are the text" glues words together. So the runs are the text,
 link targets are copied onto them aligned character by character with
 whitespace set aside, and only for a paragraph whose runs carry no edge
-whitespace at all is a single space put between two runs where the
-Markdown has one. A space between two runs is linked only when both sides
+whitespace at all is the Markdown's space, or its line breaks, put between two
+runs where it has any. A space between two runs is linked only when both sides
 are. Brackets inside a link's anchor balance, as CommonMark has them, because
 Wikipedia writes its citation marks as `[[ 1 ]](#note)`.
 
@@ -489,9 +491,11 @@ run without a marker sits in such a text, the second trip merges it into
 its neighbor and the space count around it changes; the corpus test
 compares with whitespace made uniform for that reason and no other.
 
-A page break is an empty paragraph, which the ODF reader drops and the
-DOCX reader returns as an empty text node, as it does every blank
-paragraph.
+A page break returns from neither reader: it is an empty paragraph, and both
+drop it. The DOCX reader returns every other blank paragraph as an empty text
+node. The DocLang reader gives a page break only between elements that have a
+`<location>`, so a DocLang document without positions is written without its
+breaks.
 
 The DOCX reader has diffs of its own, all read from `docx.rs`. A one-cell
 table is unwrapped into its content by design, so

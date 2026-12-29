@@ -47,7 +47,7 @@ const MAX_OUTLINE: u8 = 10;
 /// Write the document as an ODT package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer::default();
-    writer.nodes(&doc.nodes[..crate::node::content_end(&doc.nodes)]);
+    writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
     let content = writer.content();
     let manifest = writer.manifest();
     let mut parts = vec![
@@ -356,6 +356,7 @@ impl Writer {
             Node::CommentSection { .. }
             | Node::KeyValueGraph { .. }
             | Node::PageFurniture { .. } => self.warn(node, Reason::Unsupported),
+            _ => self.warn(node, Reason::Unsupported),
         }
     }
 
@@ -631,7 +632,7 @@ mod tests {
 
     fn content_of(doc: &DoclingDocument) -> String {
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         writer.content()
     }
 
@@ -659,7 +660,7 @@ mod tests {
         let mut doc = DoclingDocument::new("t");
         let mut inner = DoclingDocument::new("i");
         inner.add_heading(2, "Wrapped");
-        let heading = inner.nodes.remove(0);
+        let heading = inner.nodes_mut().remove(0);
         doc.push(Node::Prov {
             inner: Box::new(heading),
             page_no: 1,
@@ -723,7 +724,7 @@ mod tests {
             }),
         });
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert_eq!(
             writer.warnings,
             vec![
@@ -751,7 +752,7 @@ mod tests {
             text: "inside the picture".into(),
         }]));
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert_eq!(
             writer.warnings,
             vec![Warning {
@@ -786,6 +787,7 @@ mod tests {
             footnotes: Vec::new(),
             document_index: false,
             footnotes_as_runs: false,
+            exact_cell_boxes: None,
         }));
         let xml = content_of(&doc);
         assert!(xml.contains(r#"<text:p text:style-name="Caption">Table 1: things</text:p>"#));
@@ -827,7 +829,7 @@ mod tests {
             caption_location: None,
         });
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert_eq!(writer.pictures.len(), 1);
         assert_eq!(writer.pictures[0].name, "Pictures/image1.png");
         assert_eq!(writer.warnings[0].reason, Reason::Placeholder);

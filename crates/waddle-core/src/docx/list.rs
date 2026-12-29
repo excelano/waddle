@@ -107,7 +107,6 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docling_core::DoclingDocument;
 
     fn item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {
         Node::ListItem {
@@ -128,16 +127,12 @@ mod tests {
     #[test]
     fn levels_are_ilvl_and_a_new_list_is_a_new_num() {
         let mut writer = Writer::default();
-        let doc = DoclingDocument {
-            nodes: vec![
-                item(true, 3, true, 0, "three"),
-                item(false, 0, false, 1, "under"),
-                item(true, 4, false, 0, "four"),
-                item(true, 1, true, 0, "restart"),
-            ],
-            ..DoclingDocument::new("t")
-        };
-        writer.nodes(&doc.nodes);
+        writer.nodes(&[
+            item(true, 3, true, 0, "three"),
+            item(false, 0, false, 1, "under"),
+            item(true, 4, false, 0, "four"),
+            item(true, 1, true, 0, "restart"),
+        ]);
         assert_eq!(writer.body.matches("<w:numId w:val=\"1\"/>").count(), 3);
         assert_eq!(writer.body.matches("<w:numId w:val=\"2\"/>").count(), 1);
         assert!(writer.body.contains("<w:ilvl w:val=\"1\"/>"));

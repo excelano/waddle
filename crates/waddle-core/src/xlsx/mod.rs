@@ -78,7 +78,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
 /// refuses a workbook with no sheet at all, so a document that had no table
 /// gets one empty sheet rather than none.
 fn sheets_of(doc: &DoclingDocument) -> (Vec<Sheet>, Vec<crate::report::Warning>) {
-    let (sheets, warnings) = sheet::collect(&doc.nodes, 31);
+    let (sheets, warnings) = sheet::collect(doc.nodes(), 31);
     let sheets = if sheets.is_empty() {
         vec![Sheet {
             name: String::from("Sheet1"),
@@ -212,6 +212,7 @@ mod tests {
             footnotes: Vec::new(),
             document_index: false,
             footnotes_as_runs: false,
+            exact_cell_boxes: None,
         }
     }
 

@@ -54,7 +54,7 @@ const EMU_PER_INCH: f64 = 914_400.0;
 /// Write the document as a DOCX package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer::default();
-    writer.nodes(&doc.nodes[..crate::node::content_end(&doc.nodes)]);
+    writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
     let document = writer.document();
     let rels = writer.rels();
     let numbering = list::numbering_xml(&writer.numbering, &writer.nums);
@@ -369,6 +369,7 @@ impl Writer {
             Node::CommentSection { .. }
             | Node::KeyValueGraph { .. }
             | Node::PageFurniture { .. } => self.warn(node, Reason::Unsupported),
+            _ => self.warn(node, Reason::Unsupported),
         }
     }
 
@@ -754,7 +755,7 @@ mod tests {
 
     fn body_of(doc: &DoclingDocument) -> String {
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         writer.body
     }
 
@@ -770,7 +771,7 @@ mod tests {
             href: None,
         });
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         let body = &writer.body;
         assert!(body.contains(r#"<w:pStyle w:val="Caption"/>"#));
         assert!(body.contains(
@@ -797,7 +798,7 @@ mod tests {
             caption_location: None,
         });
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert!(writer.body.contains(r#"<w:pStyle w:val="Caption"/>"#));
         // The annotation covers the whole caption, the bold run with it,
         // and one relationship serves both runs; the other is the image part.
@@ -817,7 +818,7 @@ mod tests {
         let mut doc = DoclingDocument::new("t");
         let mut inner = DoclingDocument::new("i");
         inner.add_heading(2, "Wrapped");
-        let heading = inner.nodes.remove(0);
+        let heading = inner.nodes_mut().remove(0);
         doc.push(Node::Prov {
             inner: Box::new(heading),
             page_no: 1,
@@ -852,7 +853,7 @@ mod tests {
         let mut doc = DoclingDocument::new("t");
         doc.add_paragraph("**b** [x](https://a.org/) and [y](https://a.org/)\nnext");
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert!(
             writer
                 .body
@@ -915,6 +916,7 @@ mod tests {
             footnotes: Vec::new(),
             document_index: false,
             footnotes_as_runs: false,
+            exact_cell_boxes: None,
         }));
         let body = body_of(&doc);
         assert_eq!(body.matches("<w:tblHeader/>").count(), 1);
@@ -980,7 +982,7 @@ mod tests {
             caption_location: None,
         });
         let mut writer = Writer::default();
-        writer.nodes(&doc.nodes);
+        writer.nodes(doc.nodes());
         assert_eq!(writer.media[0].part, "word/media/image1.png");
         assert!(writer.body.contains("<a:blip r:embed=\"rId3\"/>"));
         assert!(writer.rels().contains("Target=\"media/image1.png\""));
