@@ -16,6 +16,7 @@ use crate::inline::{
     plain,
 };
 use crate::list::Style as ListStyle;
+use crate::margin::{Comment, Margin};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -27,8 +28,12 @@ mod list;
 
 const STYLES: &str = include_str!("styles.xml");
 
+/// The master page as `styles.xml` declares it.
+const MASTER_PAGE: &str =
+    r#"<style:master-page style:name="Standard" style:page-layout-name="pm1"/>"#;
+
 const CONTENT_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3">
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3">
 <office:font-face-decls>
 <style:font-face style:name="Liberation Mono" svg:font-family="'Liberation Mono'" style:font-family-generic="modern" style:font-pitch="fixed"/>
 </office:font-face-decls>
@@ -46,8 +51,18 @@ const MAX_OUTLINE: u8 = 10;
 
 /// Write the document as an ODT package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
-    let mut writer = Writer::default();
+    let mut writer = Writer {
+        margin: Margin::of(doc),
+        ..Writer::default()
+    };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
+    let left = writer.margin.comments_left();
+    if !left.is_empty() {
+        writer.body.push_str("<text:p>");
+        writer.annotations(&left);
+        writer.body.push_str("</text:p>\n");
+    }
+    let styles = writer.styles_with_edges();
     let content = writer.content();
     let manifest = writer.manifest();
     let mut parts = vec![
@@ -63,7 +78,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         },
         Part {
             name: "styles.xml",
-            bytes: STYLES.as_bytes(),
+            bytes: styles.as_bytes(),
             stored: false,
         },
         Part {
@@ -80,10 +95,9 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         });
     }
     let bytes = package::zip(&parts)?;
-    Ok(Output {
-        bytes,
-        warnings: writer.warnings,
-    })
+    let mut warnings = writer.warnings;
+    warnings.extend(writer.margin.into_warnings());
+    Ok(Output { bytes, warnings })
 }
 
 /// The formatting of a `text:span`, without the text. One automatic style
@@ -165,6 +179,7 @@ pub(super) struct Writer {
     /// Link destinations waiting for the next paragraph with text.
     bookmarks: Vec<String>,
     bookmark_names: std::collections::HashSet<String>,
+    margin: Margin,
     warnings: Vec<Warning>,
 }
 
@@ -173,7 +188,54 @@ impl Writer {
     fn content(&self) -> String {
         let mut out = String::from(CONTENT_HEAD);
         out.push_str("<office:automatic-styles>\n");
-        out.push_str(FIXED_AUTOMATIC_STYLES);
+        out.push_str(&self.automatic_styles());
+        out.push_str("</office:automatic-styles>\n<office:body>\n<office:text>\n");
+        out.push_str(&self.body);
+        out.push_str("</office:text>\n</office:body>\n</office:document-content>\n");
+        out
+    }
+
+    /// `styles.xml`, with the page header and footer in its master page and
+    /// the automatic styles they use.
+    fn styles_with_edges(&mut self) -> String {
+        let header = std::mem::take(&mut self.margin.header);
+        let footer = std::mem::take(&mut self.margin.footer);
+        if header.is_empty() && footer.is_empty() {
+            return STYLES.to_string();
+        }
+        let mut writer = Writer::default();
+        let mut layout = String::new();
+        let mut page = String::from(MASTER_PAGE.trim_end_matches("/>"));
+        page.push_str(">\n");
+        for (nodes, edge, margin) in [(header, "header", "bottom"), (footer, "footer", "top")] {
+            if nodes.is_empty() {
+                continue;
+            }
+            writer.nodes(&nodes);
+            page.push_str(&format!(
+                "<style:{edge}>\n{}</style:{edge}>\n",
+                std::mem::take(&mut writer.body)
+            ));
+            layout.push_str(&format!(
+                "<style:{edge}-style><style:header-footer-properties fo:min-height=\"0.2in\" fo:margin-{margin}=\"0.2in\"/></style:{edge}-style>\n"
+            ));
+        }
+        page.push_str("</style:master-page>");
+        STYLES
+            .replace(
+                "<office:automatic-styles>\n",
+                &format!("<office:automatic-styles>\n{}", writer.automatic_styles()),
+            )
+            .replace(
+                "</style:page-layout>",
+                &format!("{layout}</style:page-layout>"),
+            )
+            .replace(MASTER_PAGE, &page)
+    }
+
+    /// The automatic styles the written paragraphs name.
+    fn automatic_styles(&self) -> String {
+        let mut out = String::from(FIXED_AUTOMATIC_STYLES);
         for (i, span) in self.spans.iter().enumerate() {
             out.push_str(&format!(
                 "<style:style style:name=\"T{}\" style:family=\"text\"><style:text-properties{}/></style:style>\n",
@@ -184,9 +246,6 @@ impl Writer {
         for (i, style) in self.lists.iter().enumerate() {
             out.push_str(&list::style_xml(style, &list::style_name(i)));
         }
-        out.push_str("</office:automatic-styles>\n<office:body>\n<office:text>\n");
-        out.push_str(&self.body);
-        out.push_str("</office:text>\n</office:body>\n</office:document-content>\n");
         out
     }
 
@@ -215,6 +274,17 @@ impl Writer {
             node: kind(node),
             reason,
         });
+    }
+
+    /// A node beside the body, reported unless the margin has it written.
+    fn off_body(&mut self, node: &Node, reason: Reason) {
+        self.margin.off_body(
+            node,
+            Warning {
+                node: kind(node),
+                reason,
+            },
+        );
     }
 
     /// A sequence of nodes. Consecutive list items form one list.
@@ -316,7 +386,8 @@ impl Writer {
             }
             Node::Group {
                 layer: Some(layer), ..
-            } => self.warn(node, Reason::Layer(layer.value())),
+            }
+            | Node::Furniture { layer, .. } => self.off_body(node, Reason::Layer(layer.value())),
             Node::Group {
                 layer: None,
                 children,
@@ -340,7 +411,6 @@ impl Writer {
             | Node::Commented { inner, .. }
             | Node::Track { inner, .. }
             | Node::DoclangOnly(inner) => self.node(inner),
-            Node::Furniture { layer, .. } => self.warn(node, Reason::Layer(layer.value())),
             Node::FurnitureText { .. } => {
                 self.warn(node, Reason::Layer(ContentLayer::Furniture.value()))
             }
@@ -353,9 +423,10 @@ impl Writer {
             // and the text inside a picture is JSON-only in every other
             // serializer.
             Node::PageInfo { .. } | Node::PictureChildren(_) | Node::ProvContinuation { .. } => {}
-            Node::CommentSection { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PageFurniture { .. } => self.warn(node, Reason::Unsupported),
+            Node::CommentSection { .. } => self.off_body(node, Reason::Unsupported),
+            Node::KeyValueGraph { .. } | Node::PageFurniture { .. } => {
+                self.warn(node, Reason::Unsupported)
+            }
             _ => self.warn(node, Reason::Unsupported),
         }
     }
@@ -532,6 +603,7 @@ impl Writer {
                 xml::attr(&name)
             ));
         }
+        let comments = self.margin.comments_on(runs);
         let runs = merge_adjacent(outside_links(runs));
         let mut at_start = true;
         let mut open_href: Option<&str> = None;
@@ -561,6 +633,28 @@ impl Writer {
         }
         if open_href.is_some() {
             self.body.push_str("</text:a>");
+        }
+        self.annotations(&comments);
+    }
+
+    fn annotations(&mut self, comments: &[Comment]) {
+        for comment in comments {
+            self.body.push_str("<office:annotation>");
+            for (name, value) in [
+                ("dc:creator", &comment.author),
+                ("dc:date", &comment.date),
+                ("meta:creator-initials", &comment.initials),
+            ] {
+                if let Some(value) = value {
+                    self.body
+                        .push_str(&format!("<{name}>{}</{name}>", xml::text(value)));
+                }
+            }
+            for line in comment.text.split('\n') {
+                self.body
+                    .push_str(&format!("<text:p>{}</text:p>", xml::text(line)));
+            }
+            self.body.push_str("</office:annotation>");
         }
     }
 
@@ -723,10 +817,9 @@ mod tests {
                 text: "running head".into(),
             }),
         });
-        let mut writer = Writer::default();
-        writer.nodes(doc.nodes());
+        assert!(!content_of(&doc).contains("running head"));
         assert_eq!(
-            writer.warnings,
+            write(&doc).unwrap().warnings,
             vec![
                 Warning {
                     node: "page_furniture",
@@ -738,7 +831,6 @@ mod tests {
                 },
             ]
         );
-        assert!(!writer.body.contains("running head"));
     }
 
     #[test]

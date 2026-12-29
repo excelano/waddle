@@ -1397,3 +1397,144 @@ fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
     assert_eq!(content.matches("<draw:page ").count(), 1, "{content}");
     assert_eq!(content.matches(whole).count(), 1, "{content}");
 }
+
+/// A document read from docling's own JSON, which has what the node list
+/// cannot say: which furniture is a header, and what a comment is about.
+fn with_a_margin() -> DoclingDocument {
+    let text = |n: usize, parent: &str, layer: &str, text: &str, more: &str| {
+        format!(
+            r##"{{"self_ref":"#/texts/{n}","parent":{{"$ref":"{parent}"}},"children":[],"content_layer":"{layer}","label":"text","prov":[],"orig":"{text}","text":"{text}"{more}}}"##
+        )
+    };
+    let group = |n: usize, layer: &str, label: &str, name: &str, child: usize| {
+        format!(
+            r##"{{"self_ref":"#/groups/{n}","parent":{{"$ref":"#/body"}},"children":[{{"$ref":"#/texts/{child}"}}],"content_layer":"{layer}","name":"{name}","label":"{label}"}}"##
+        )
+    };
+    let on = r##","comments":[{"$ref":"#/groups/2"}]"##;
+    let json = format!(
+        r##"{{"schema_name":"DoclingDocument","version":"1.12.0","name":"t","furniture":{{"self_ref":"#/furniture","children":[],"content_layer":"furniture","name":"_root_","label":"unspecified"}},"body":{{"self_ref":"#/body","children":[{{"$ref":"#/texts/0"}},{{"$ref":"#/texts/1"}},{{"$ref":"#/groups/0"}},{{"$ref":"#/groups/1"}},{{"$ref":"#/groups/2"}}],"content_layer":"body","name":"_root_","label":"unspecified"}},"groups":[{},{},{}],"texts":[{},{},{},{},{}],"pictures":[],"tables":[],"key_value_items":[],"form_items":[],"pages":{{}}}}"##,
+        group(0, "furniture", "section", "page header", 2),
+        group(1, "furniture", "section", "page footer", 3),
+        group(2, "notes", "comment_section", "comment-0", 4),
+        text(0, "#/body", "body", "Same words", ""),
+        text(1, "#/body", "body", "Same words", on),
+        text(2, "#/groups/0", "furniture", "Running head", ""),
+        text(3, "#/groups/1", "furniture", "Running foot", ""),
+        text(
+            4,
+            "#/groups/2",
+            "notes",
+            "[author: Ann B (AB), time: 2026-01-15T12:00:00Z]: Why & how?",
+            ""
+        ),
+    );
+    DocumentConverter::new()
+        .convert(SourceDocument::from_bytes(
+            "t.json",
+            InputFormat::JsonDocling,
+            json.into_bytes(),
+        ))
+        .expect("docling reads its JSON")
+        .document
+}
+
+#[test]
+fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
+    let doc = with_a_margin();
+    for target in [Target::Odt, Target::Docx] {
+        let (back, out) = trip(target, &doc);
+        assert!(out.warnings.is_empty(), "{target:?}: {:?}", out.warnings);
+        let tree = back.item_tree().expect("a tree");
+        let text = |id: usize| match &tree.items[id].kind {
+            docling_core::tree::TreeKind::Text { text, .. } => text.as_str(),
+            other => panic!("{other:?}"),
+        };
+        let named = |wanted: &str| {
+            let part = tree.items.iter().find(|i| {
+                matches!(&i.kind, docling_core::tree::TreeKind::Group { name, .. } if name == wanted)
+            });
+            text(part.expect(wanted).children[0])
+        };
+        assert_eq!(named("page header"), "Running head", "{target:?}");
+        assert_eq!(named("page footer"), "Running foot", "{target:?}");
+        let commented: Vec<&docling_core::tree::TreeItem> = tree
+            .items
+            .iter()
+            .filter(|i| !i.comments.is_empty())
+            .collect();
+        assert_eq!(commented.len(), 1, "{target:?}");
+        let mut second = tree.items.iter().filter(|i| {
+            matches!(&i.kind, docling_core::tree::TreeKind::Text { text, .. } if text == "Same words")
+        });
+        assert!(
+            std::ptr::eq(second.next_back().unwrap(), commented[0]),
+            "{target:?}"
+        );
+        let note = text(tree.items[commented[0].comments[0]].children[0]);
+        assert!(
+            note.starts_with("[author: Ann B (AB), time: 2026-01-15T12:00:00"),
+            "{note}"
+        );
+        assert!(note.ends_with("]: Why & how?"), "{note}");
+        assert_fixed_point_for(target, &back);
+    }
+}
+
+#[test]
+fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
+    let mut doc = DoclingDocument::new("t");
+    let mut table = docling_core::Table {
+        rows: vec![vec!["<!-- image -->\n\n Note".into(), "Meaning".into()]],
+        location: None,
+        structure: None,
+        cell_blocks: None,
+        caption: None,
+        caption_parent: docling_core::CaptionParent::Body,
+        caption_location: None,
+        cells: None,
+        footnotes: Vec::new(),
+        document_index: false,
+        footnotes_as_runs: false,
+        exact_cell_boxes: None,
+    };
+    table.cell_blocks = Some(vec![vec![
+        vec![Node::Group {
+            label: "unspecified".into(),
+            name: Some("rich_cell".into()),
+            layer: None,
+            children: vec![
+                Node::Picture {
+                    caption: None,
+                    caption_href: None,
+                    image: None,
+                    classification: None,
+                    description: None,
+                    caption_parent: docling_core::CaptionParent::Body,
+                    caption_location: None,
+                },
+                Node::Paragraph {
+                    text: "Note".into(),
+                },
+            ],
+        }],
+        Vec::new(),
+    ]]);
+    let without_blocks = docling_core::Table {
+        cell_blocks: None,
+        ..table.clone()
+    };
+    doc.push(Node::Table(table));
+    let (back, out) = trip(Target::Odp, &doc);
+    assert!(back.export_to_markdown().contains("Note"));
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Table(without_blocks));
+    for target in [Target::Odt, Target::Docx, Target::Odp] {
+        let (back, _) = trip(target, &doc);
+        let markdown = back.export_to_markdown();
+        assert!(markdown.contains("Note"), "{target:?}: {markdown}");
+        assert!(!markdown.contains("image"), "{target:?}: {markdown}");
+    }
+}

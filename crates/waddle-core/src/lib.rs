@@ -19,6 +19,7 @@ pub mod docx;
 mod error;
 mod inline;
 mod list;
+mod margin;
 mod media;
 pub mod node;
 pub mod odp;

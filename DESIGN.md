@@ -272,10 +272,11 @@ single paragraph ahead of the break.
 | FieldRegion | a two-column table of key and value |
 | TextDump | paragraphs split on blank lines |
 | PageBreak | an empty `text:p` in an automatic style with `fo:break-before="page"`; the reader drops an empty paragraph, so a break does not return; one with nothing written after it is not written (above) |
-| Group | transparent, unless its layer is furniture, notes or invisible, in which case it and its children are dropped |
+| Group | transparent, unless it is on a layer of its own; see "Beside the body" |
 | TrackItem | the caption as a paragraph, the cover as a picture, then the cues, which is what docling's Markdown writes; a cue's times and speaker are not written, as they are not there; a recording it holds is not written and is reported |
 | Located, Prov, Commented, Track, DoclangOnly | the inner node |
-| Furniture, FurnitureText, PageFurniture, CommentSection, PageInfo | dropped |
+| Furniture, CommentSection | the page header, the page footer and the comments; see "Beside the body" |
+| FurnitureText, PageFurniture, PageInfo | dropped |
 | KeyValueGraph | dropped with a warning; only docling's JSON carries the graph and no office format has a construct for it |
 | PictureChildren | dropped without a warning; the text inside a PDF picture is JSON-only in every serializer docling.rs has, and the picture itself is written |
 | Anchor | `text:bookmark text:name` at the start of the next paragraph with text, which is where docling's JSON builder hands an anchor; one with no text after it is dropped. A link to `#id` is a `text:a` like any other, and the bookmark is what it lands on in Writer. Every heading carries a bookmark named with the Pandoc identifier of its text, as in DOCX |
@@ -311,6 +312,36 @@ waddle: the heading family, Title, Subtitle, Caption, the code, list and
 table paragraph styles, and a body font; list styles are generated per
 document because their levels depend on it. Nothing is inherited from any
 template.
+
+### Beside the body
+
+ODT and DOCX have a place for a page header, a page footer and a reviewer
+comment, and `margin.rs` finds them. The node list has their text only: a
+header and a footer are both a furniture paragraph, and a comment does not name
+the paragraph it is about. docling's item tree has both facts, a `page header`
+or `page footer` group and each item's `comments`, so those two are read from
+the tree and the content from the nodes. A header read from docling's JSON has
+no node and is built from the tree.
+
+| Content | ODT | DOCX |
+|---|---|---|
+| Page header and footer | `style:header` and `style:footer` in the master page of `styles.xml`, with the automatic styles they use | `word/header1.xml` and `word/footer1.xml`, each with its own relationships, named by the section as `default` |
+| Comment | `office:annotation` at the end of the paragraph it is on, with `dc:creator`, `dc:date` and `meta:creator-initials` | `word/comments.xml`, with a range around the paragraph's runs |
+
+docling gives a comment as one line, `[author: Name (initials), time: date]:
+text`, which is taken apart into the attributes the formats have. A paragraph
+and its comment are matched by the paragraph's letters and which of the
+paragraphs with those letters it is. A comment on a table, a picture or
+nothing docling could name goes in an empty paragraph after the content, so
+that it is in the file. Speaker notes and the text docling takes from a
+drawing's markup are on the notes layer too and are not comments; they are
+dropped and reported.
+
+A document gets one header and one footer, the first of each. Where the source
+has several, for the first page or for even pages, docling returns them without
+saying which is which, and the rest are reported as dropped. DocLang puts no
+name on a header and does not link a comment, so from a `.dclg` or `.dclx` both
+are dropped and reported.
 
 ### ODS
 
@@ -453,7 +484,10 @@ document did not have. It is the one place a target adds content rather than
 losing it, and it is the reader's doing: `walk_presentation` names every page
 that has no visible title. A list on a slide returns unordered whatever it
 went in as, the marker style being the stock one, and a block nested in a
-table cell returns as text rather than as the table or picture it was.
+table cell returns as text rather than as the table it was; a picture there is
+dropped and reported. docling's Markdown has `<!-- image -->` where a cell has a
+picture. No text target writes it. A sheet does, since the cell would otherwise
+be a hole its reader parts the table on.
 
 The ODS reader rebuilds a table by flood-filling the non-empty cells of a
 sheet and emitting one table per connected region, always with
@@ -546,8 +580,10 @@ paragraph. DocLang reads it as one, so the DocLang is unchanged; docling's
 Markdown prints it as one more line of its list and prints the paragraph after
 the list, so the Markdown differs.
 
-Everything on the furniture, notes and invisible layers is dropped on the
-way out and cannot return, and reviewer comments are in that set.
+Everything on the furniture, notes and invisible layers is dropped on the way
+out, apart from the header, the footer and the comments that ODT and DOCX take
+(§5). The DOCX reader records no comment on a list item, so one written there
+comes back with its text and without its place.
 
 The writer reports each of these as a warning naming the node and the
 reason, and `--strict` turns any of them into a refusal.

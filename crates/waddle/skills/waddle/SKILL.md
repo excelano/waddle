@@ -71,12 +71,14 @@ waddle emits the construct docling.rs's own reader for the target keys on, so a 
 reads back into the document it came from as far as that reader allows. Where the model or
 the reader has no room, waddle says so:
 
-- `furniture: dropped, on the furniture layer` (also `notes`, `invisible`): page headers
-  and footers, navigation chrome, reviewer comments and hidden sheets have no construct in
-  any target.
+- `furniture: dropped, on the furniture layer` (also `notes`, `invisible`): navigation
+  chrome, speaker notes and hidden sheets have no construct in any target. ODT and DOCX get
+  one page header, one page footer and the reviewer comments when the input is docling's
+  JSON; DocLang does not say which text is a header or what a comment is on, so from a
+  `.dclg` or `.dclx` those are dropped too.
 - `picture: written as a placeholder`: no bytes were found for it.
 - `comment_section: dropped, not supported by this target`, `page_furniture: …`: reviewer
-  comments and page furniture.
+  comments in a spreadsheet or on a slide, and a PDF's running heads.
 
 A checkbox is a real content control in DOCX and a `☐`/`☑` prefix in ODT. Code is a
 monospace block in both. Captions go before their table or picture. Numbered lists start

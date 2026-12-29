@@ -18,6 +18,7 @@ use crate::inline::{
     plain,
 };
 use crate::list::Style as ListStyle;
+use crate::margin::{Comment, Margin};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -34,16 +35,22 @@ const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
 </Relationships>
 "#;
 
-const DOCUMENT_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14">
-<w:body>
-"#;
+/// The XML declaration, and the namespaces of every part with paragraphs.
+macro_rules! part_head {
+    ($root:literal) => {
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<",
+            $root,
+            r#" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14">
+"#
+        )
+    };
+}
+
+const DOCUMENT_HEAD: &str = concat!(part_head!("w:document"), "<w:body>\n");
 
 /// Letter, one-inch margins, in twentieths of a point.
-const DOCUMENT_TAIL: &str = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
-</w:body>
-</w:document>
-"#;
+const PAGE: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 
 /// OOXML's highest heading.
 const MAX_HEADING: u8 = 9;
@@ -53,10 +60,21 @@ const EMU_PER_INCH: f64 = 914_400.0;
 
 /// Write the document as a DOCX package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
-    let mut writer = Writer::default();
+    let mut writer = Writer {
+        margin: Margin::of(doc),
+        ..Writer::default()
+    };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
+    let left = writer.margin.comments_left();
+    if !left.is_empty() {
+        writer.body.push_str("<w:p>");
+        writer.runs_under(&[], left);
+        writer.body.push_str("</w:p>\n");
+    }
+    let edges = writer.edges();
+    let comments = writer.comments_xml();
     let document = writer.document();
-    let rels = writer.rels();
+    let rels = writer.rels(DOCUMENT_RELS);
     let numbering = list::numbering_xml(&writer.numbering, &writer.nums);
     let content_types = writer.content_types();
     let mut parts = vec![
@@ -91,6 +109,22 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
             stored: false,
         },
     ];
+    if !writer.comments.is_empty() {
+        parts.push(Part {
+            name: "word/comments.xml",
+            bytes: comments.as_bytes(),
+            stored: false,
+        });
+    }
+    for edge in &edges {
+        for (name, text) in [(&edge.part, &edge.xml), (&edge.rels_part, &edge.rels)] {
+            parts.push(Part {
+                name,
+                bytes: text.as_bytes(),
+                stored: false,
+            });
+        }
+    }
     for media in &writer.media {
         parts.push(Part {
             name: &media.part,
@@ -99,16 +133,31 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         });
     }
     let bytes = package::zip(&parts)?;
-    Ok(Output {
-        bytes,
-        warnings: writer.warnings,
-    })
+    let mut warnings = writer.warnings;
+    warnings.extend(writer.margin.into_warnings());
+    Ok(Output { bytes, warnings })
 }
+
+/// The page header or footer, a part of its own with its own relationships.
+struct Edge {
+    part: String,
+    xml: String,
+    rels_part: String,
+    rels: String,
+}
+
+/// The two relationships every document part has; its own are numbered after
+/// them.
+const DOCUMENT_RELS: &str = r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+"#;
 
 /// One relationship of the document part beyond the two fixed ones.
 enum Rel {
     Hyperlink(String),
     Image(String),
+    /// A part the document names once: its relationship type and target.
+    Part(&'static str, &'static str),
 }
 
 /// One image part of the package.
@@ -138,6 +187,11 @@ pub(super) struct Writer {
     bookmark_names: std::collections::HashSet<String>,
     /// Bookmarks written, for each one's `w:id`.
     bookmarks_written: usize,
+    margin: Margin,
+    /// The comments written, each one's `w:id` its place here.
+    comments: Vec<Comment>,
+    /// The header and footer references of the section.
+    section: String,
     warnings: Vec<Warning>,
 }
 
@@ -149,18 +203,93 @@ impl Writer {
         if self.body.ends_with("</w:tbl>\n") {
             out.push_str("<w:p/>\n");
         }
-        out.push_str(DOCUMENT_TAIL);
+        out.push_str(&format!(
+            "<w:sectPr>{}{PAGE}</w:sectPr>\n</w:body>\n</w:document>\n",
+            self.section
+        ));
         out
     }
 
-    fn rels(&self) -> String {
+    /// The header and footer parts, each written by a writer of its own and
+    /// named in the section.
+    fn edges(&mut self) -> Vec<Edge> {
+        let header = std::mem::take(&mut self.margin.header);
+        let footer = std::mem::take(&mut self.margin.footer);
+        let mut edges = Vec::new();
+        for (nodes, kind, target, head, tail) in [
+            (
+                header,
+                "header",
+                "header1.xml",
+                part_head!("w:hdr"),
+                "</w:hdr>\n",
+            ),
+            (
+                footer,
+                "footer",
+                "footer1.xml",
+                part_head!("w:ftr"),
+                "</w:ftr>\n",
+            ),
+        ] {
+            if nodes.is_empty() {
+                continue;
+            }
+            let mut writer = Writer::default();
+            writer.nodes(&nodes);
+            // A part ends in a paragraph, as the body does.
+            if writer.body.ends_with("</w:tbl>\n") {
+                writer.body.push_str("<w:p/>\n");
+            }
+            self.rels.push(Rel::Part(kind, target));
+            self.section.push_str(&format!(
+                "<w:{kind}Reference w:type=\"default\" r:id=\"{}\"/>",
+                rel_id(self.rels.len() - 1)
+            ));
+            edges.push(Edge {
+                part: format!("word/{target}"),
+                xml: format!("{head}{}{tail}", writer.body),
+                rels_part: format!("word/_rels/{target}.rels"),
+                rels: writer.rels(""),
+            });
+        }
+        edges
+    }
+
+    fn comments_xml(&mut self) -> String {
+        if !self.comments.is_empty() {
+            self.rels.push(Rel::Part("comments", "comments.xml"));
+        }
+        let mut out = String::from(part_head!("w:comments"));
+        for (id, comment) in self.comments.iter().enumerate() {
+            let mut attrs = format!(
+                " w:author=\"{}\"",
+                xml::attr(comment.author.as_deref().unwrap_or_default())
+            );
+            for (name, value) in [("initials", &comment.initials), ("date", &comment.date)] {
+                if let Some(value) = value {
+                    attrs.push_str(&format!(" w:{name}=\"{}\"", xml::attr(value)));
+                }
+            }
+            let mut writer = Writer::default();
+            writer.run(&plain(&comment.text));
+            out.push_str(&format!(
+                "<w:comment w:id=\"{id}\"{attrs}><w:p>{}</w:p></w:comment>\n",
+                writer.body
+            ));
+        }
+        out.push_str("</w:comments>\n");
+        out
+    }
+
+    /// A part's relationships: the fixed ones, then its own.
+    fn rels(&self, fixed: &str) -> String {
         let mut out = String::from(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
 "#,
         );
+        out.push_str(fixed);
         for (i, rel) in self.rels.iter().enumerate() {
             let id = rel_id(i);
             match rel {
@@ -171,6 +300,9 @@ impl Writer {
                 Rel::Image(part) => out.push_str(&format!(
                     "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{}\"/>\n",
                     xml::attr(part.trim_start_matches("word/"))
+                )),
+                Rel::Part(kind, target) => out.push_str(&format!(
+                    "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{target}\"/>\n"
                 )),
             }
         }
@@ -201,9 +333,16 @@ impl Writer {
             r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
-</Types>
 "#,
         );
+        for rel in &self.rels {
+            if let Rel::Part(kind, target) = rel {
+                out.push_str(&format!(
+                    "<Override PartName=\"/word/{target}\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml\"/>\n"
+                ));
+            }
+        }
+        out.push_str("</Types>\n");
         out
     }
 
@@ -212,6 +351,17 @@ impl Writer {
             node: kind(node),
             reason,
         });
+    }
+
+    /// A node beside the body, reported unless the margin has it written.
+    fn off_body(&mut self, node: &Node, reason: Reason) {
+        self.margin.off_body(
+            node,
+            Warning {
+                node: kind(node),
+                reason,
+            },
+        );
     }
 
     /// A sequence of nodes. Consecutive list items form one list.
@@ -322,7 +472,8 @@ impl Writer {
             }
             Node::Group {
                 layer: Some(layer), ..
-            } => self.warn(node, Reason::Layer(layer.value())),
+            }
+            | Node::Furniture { layer, .. } => self.off_body(node, Reason::Layer(layer.value())),
             Node::Group {
                 layer: None,
                 children,
@@ -351,7 +502,6 @@ impl Writer {
             | Node::Commented { inner, .. }
             | Node::Track { inner, .. }
             | Node::DoclangOnly(inner) => self.node(inner),
-            Node::Furniture { layer, .. } => self.warn(node, Reason::Layer(layer.value())),
             Node::FurnitureText { .. } => {
                 self.warn(node, Reason::Layer(ContentLayer::Furniture.value()))
             }
@@ -366,9 +516,10 @@ impl Writer {
             // and the text inside a picture is JSON-only in every other
             // serializer.
             Node::PageInfo { .. } | Node::PictureChildren(_) | Node::ProvContinuation { .. } => {}
-            Node::CommentSection { .. }
-            | Node::KeyValueGraph { .. }
-            | Node::PageFurniture { .. } => self.warn(node, Reason::Unsupported),
+            Node::CommentSection { .. } => self.off_body(node, Reason::Unsupported),
+            Node::KeyValueGraph { .. } | Node::PageFurniture { .. } => {
+                self.warn(node, Reason::Unsupported)
+            }
             _ => self.warn(node, Reason::Unsupported),
         }
     }
@@ -628,6 +779,18 @@ impl Writer {
                 xml::attr(&name)
             ));
         }
+        let comments = self.margin.comments_on(runs);
+        self.runs_under(runs, comments);
+    }
+
+    /// The runs of one paragraph, with the comments on them.
+    fn runs_under(&mut self, runs: &[Run], comments: Vec<Comment>) {
+        let ids = self.comments.len()..self.comments.len() + comments.len();
+        self.comments.extend(comments);
+        for id in ids.clone() {
+            self.body
+                .push_str(&format!("<w:commentRangeStart w:id=\"{id}\"/>"));
+        }
         let runs = merge_adjacent(outside_links(runs));
         let mut open_href: Option<&str> = None;
         for run in &runs {
@@ -663,6 +826,11 @@ impl Writer {
         }
         if open_href.is_some() {
             self.body.push_str("</w:hyperlink>");
+        }
+        for id in ids {
+            self.body.push_str(&format!(
+                "<w:commentRangeEnd w:id=\"{id}\"/><w:r><w:commentReference w:id=\"{id}\"/></w:r>"
+            ));
         }
     }
 
@@ -871,7 +1039,7 @@ mod tests {
         );
         assert!(
             writer
-                .rels()
+                .rels(DOCUMENT_RELS)
                 .contains("Target=\"https://a.org/\" TargetMode=\"External\"")
         );
     }
@@ -985,7 +1153,11 @@ mod tests {
         writer.nodes(doc.nodes());
         assert_eq!(writer.media[0].part, "word/media/image1.png");
         assert!(writer.body.contains("<a:blip r:embed=\"rId3\"/>"));
-        assert!(writer.rels().contains("Target=\"media/image1.png\""));
+        assert!(
+            writer
+                .rels(DOCUMENT_RELS)
+                .contains("Target=\"media/image1.png\"")
+        );
         assert!(
             writer
                 .content_types()

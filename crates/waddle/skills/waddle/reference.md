@@ -82,9 +82,10 @@ DOCX only: a checkbox is a `w14:checkbox` content control; a blank paragraph is 
 one; a link inside a table cell is preceded by an empty underlined run, which is what
 keeps docling's DOCX reader from flattening the cell and losing the link.
 
-Neither ODT nor DOCX carries page headers and footers, reviewer comments, anything on the
-furniture, notes or invisible layers, or formulas as equations (the LaTeX source is
-written as code).
+ODT and DOCX get a page header, a page footer and the reviewer comments, each comment on
+its paragraph, when the document says what they are: docling's JSON does and DocLang does
+not. A source with several headers gives its first. Nothing else on the furniture, notes or
+invisible layers is written, and a formula is its LaTeX source as code, not an equation.
 
 ODS and XLSX: one sheet per table, chart with data, or key-value region, named for its
 caption where there is one; every other node is dropped and reported, since a spreadsheet

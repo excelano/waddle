@@ -247,6 +247,7 @@ impl Writer {
             }
             Node::Picture { caption, .. } => {
                 self.caption_frame_text(caption.as_deref());
+                self.warn(node, Reason::Unsupported);
             }
             Node::FieldRegion { items } => {
                 for item in items {
@@ -454,7 +455,9 @@ impl Writer {
                     .filter(|blocks| !blocks.is_empty());
                 match blocks {
                     Some(blocks) => {
-                        for block in blocks {
+                        let mut flat = Vec::new();
+                        self.flatten(blocks, &mut flat);
+                        for block in &flat {
                             if takes_own_frame(block) {
                                 self.flattened(block);
                             } else {

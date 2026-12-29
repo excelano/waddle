@@ -17,6 +17,8 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
+use std::borrow::Cow;
+
 use docling_core::{InlineRun, Script, ScriptRun};
 
 /// One run of text with one formatting.
@@ -197,9 +199,20 @@ pub fn caption_runs(text: &str, href: Option<&str>) -> Vec<Run> {
     runs
 }
 
+/// A text without what docling's Markdown shows in a picture's place, in a
+/// table cell too. The same characters typed in a document are escaped.
+fn without_picture_markers(text: &str) -> Cow<'_, str> {
+    const MARKER: &str = "<!-- image -->";
+    if text.contains(MARKER) {
+        Cow::Owned(text.replace(MARKER, "").trim().to_string())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// The runs of a text in docling's Markdown dialect.
 pub fn from_markdown(text: &str) -> Vec<Run> {
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = without_picture_markers(text).chars().collect();
     let mut out = Vec::new();
     scan(&chars, &Run::default(), &mut out);
     out

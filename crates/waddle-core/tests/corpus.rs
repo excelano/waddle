@@ -19,12 +19,14 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use docling::{DocumentConverter, InputFormat, SourceDocument};
-use docling_core::{DoclingDocument, Node};
+use docling_core::tree::{ItemTree, TreeKind};
+use docling_core::{ContentLayer, DoclingDocument, Node};
 use waddle_core::{Target, docx, odp, ods, odt, xlsx};
 
-const FORMATS: &[&str] = &["md", "docx", "odf", "html", "pptx", "xlsx"];
+const FORMATS: &[&str] = &["md", "doc", "docx", "odf", "html", "pptx", "xlsx"];
 
 /// The crate's own data directory, and the repository-root mirror beside it.
 /// docling.rs 1.50 moved most sources out of the crate into a mirror at the
@@ -249,6 +251,8 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
 /// was there. The rest hold merged or sparse tables whose blank interiors are
 /// the gaps the flood fill parts on. DESIGN.md §6.
 const SPARSE_IN_A_SHEET: &[&str] = &[
+    "doc_huge_papx_table.doc",
+    "word2_heading_styles.doc",
     "odf_presentation_01.odp",
     "odf_presentation_02.odp",
     "powerpoint_sample.pptx",
@@ -272,7 +276,8 @@ fn orphan_texts_in_docx(target: Target, name: &str) -> bool {
     target == Target::Docx && ORPHAN_TEXTS_IN_DOCX.contains(&name)
 }
 
-/// A source piece as the target's reader can return it. The DOCX reader
+/// A source piece as the target's reader can return it. The marker docling's
+/// Markdown has in a picture's place is not text, and is not written. The DOCX reader
 /// returns a heading as plain text, so every link in one comes back as its
 /// text alone, and it resolves a link to a bare fragment only through a
 /// bookmark, which the writer writes for each of the document's anchors, so
@@ -280,12 +285,13 @@ fn orphan_texts_in_docx(target: Target, name: &str) -> bool {
 /// each `&` of a link destination as `&amp;amp;`, escaping it twice where the
 /// ODF reader writes it as it is. DESIGN.md §6.
 fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String>) -> String {
+    let text = piece.text.replace("<!-- image -->", "");
     if target != Target::Docx {
-        return piece.text.clone();
+        return text;
     }
     let opener = if piece.heading { "](" } else { "](#" };
     let mut out = String::new();
-    let mut rest = piece.text.as_str();
+    let mut rest = text.as_str();
     while let Some(at) = rest.find(opener) {
         let Some(end) = destination_end(&rest[at + 2..]) else {
             out.push_str(&rest[..=at]);
@@ -423,6 +429,10 @@ enum Want {
 
 /// The DOCX reader unwraps a one-cell table into its content by design
 /// (DESIGN.md §6), so one is not counted for that target.
+fn keeps_margins(target: Target) -> bool {
+    matches!(target, Target::Odt | Target::Docx)
+}
+
 fn one_cell(target: Target, table: &docling_core::Table) -> bool {
     target == Target::Docx && table.rows.len() == 1 && table.rows[0].len() == 1
 }
@@ -564,6 +574,99 @@ fn opens_in_writer(target: Target, name: &str, bytes: &[u8]) -> Result<(), Strin
     }
 }
 
+/// The words of an item, or of what is under one with none of its own.
+fn item_words(tree: &ItemTree, id: usize) -> String {
+    let item = &tree.items[id];
+    match &item.kind {
+        TreeKind::Text { text, .. } if !text.is_empty() => words(text),
+        TreeKind::Table { table, .. } => words(&table.rows.concat().join(" ")),
+        _ => item
+            .children
+            .iter()
+            .filter(|&&c| item.layer.is_some() || tree.items[c].layer.is_none())
+            .map(|&c| item_words(tree, c))
+            .collect(),
+    }
+}
+
+/// A comment's words, with the time to the second: the readers write the
+/// rest of it differently.
+fn comment_words(text: &str) -> String {
+    match text.split_once("time: ") {
+        Some((author, rest)) => {
+            let (time, text) = rest.split_once(']').unwrap_or((rest, ""));
+            words(&format!("{author}{}{text}", &time[..time.len().min(19)]))
+        }
+        None => words(text),
+    }
+}
+
+/// What stands beside the body: the first header and the first footer, the
+/// comments, and the words each comment on a paragraph is on.
+#[derive(Debug, PartialEq)]
+struct Beside {
+    parts: Vec<String>,
+    comments: Vec<String>,
+    anchored: Vec<String>,
+}
+
+fn beside(target: Target, doc: &DoclingDocument) -> Beside {
+    let mut found = Beside {
+        parts: Vec::new(),
+        comments: Vec::new(),
+        anchored: Vec::new(),
+    };
+    let Some(tree) = doc.item_tree() else {
+        return found;
+    };
+    for name in ["page header", "page footer"] {
+        let part = tree.body.iter().find(|&&id| {
+            tree.items[id].layer == Some(ContentLayer::Furniture)
+                && matches!(&tree.items[id].kind, TreeKind::Group { name: n, .. } if n == name)
+                && !item_words(&tree, id).is_empty()
+        });
+        found
+            .parts
+            .extend(part.map(|&id| format!("{name}: {}", item_words(&tree, id))));
+    }
+    let text = |id: usize| match &tree.items[id].kind {
+        TreeKind::Text { text, .. } => comment_words(text),
+        _ => String::new(),
+    };
+    for (id, item) in tree.items.iter().enumerate() {
+        if let TreeKind::Group { label, .. } = &item.kind
+            && label == "comment_section"
+        {
+            found
+                .comments
+                .extend(item.children.iter().map(|&c| text(c)));
+        }
+        // The DOCX reader records no comment on a list item, and one on a
+        // table or on nothing is written in a paragraph of its own.
+        let unplaced = match &item.kind {
+            TreeKind::Table { .. } => true,
+            TreeKind::Text { label, .. } => {
+                label == "list_item" && target == Target::Docx || item_words(&tree, id).is_empty()
+            }
+            _ => false,
+        };
+        if unplaced {
+            continue;
+        }
+        for &comment in &item.comments {
+            let of = std::iter::once(comment).chain(tree.items[comment].children.iter().copied());
+            for line in of.map(text).filter(|t| !t.is_empty()) {
+                found
+                    .anchored
+                    .push(format!("{line} on {}", item_words(&tree, id)));
+            }
+        }
+    }
+    found.comments.sort();
+    found.anchored.sort();
+    found
+}
+
 fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     let name = path.file_name().unwrap().to_string_lossy().to_string();
     let source = SourceDocument::from_file(path).map_err(|e| format!("docling: {e}"))?;
@@ -639,6 +742,12 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
             pictures_back - with_data_back
         ));
     }
+    if keeps_margins(target) {
+        let (beside, beside_back) = (beside(target, &doc), beside(target, &back));
+        if beside != beside_back {
+            problems.push(format!("beside the body {beside:?} became {beside_back:?}"));
+        }
+    }
     let again = read_back(target, &name, write(target, &back)?)?;
     let second = |node: &Node| {
         let seen = shape(node);
@@ -690,7 +799,7 @@ fn corpus_round_trips() {
         return;
     };
     let mut failures = Vec::new();
-    let mut checked = 0;
+    let mut trips = Vec::new();
     for format in FORMATS {
         let paths = sources(&dirs, format);
         // A format that contributes nothing is a failure, not a quiet skip.
@@ -710,16 +819,33 @@ fn corpus_round_trips() {
                 Target::Odp,
                 Target::Xlsx,
             ] {
-                checked += 1;
-                if let Err(problem) = check(target, &path) {
-                    failures.push(format!(
-                        "{format}/{} to {target}: {problem}",
-                        path.file_name().unwrap().to_string_lossy()
-                    ));
-                }
+                trips.push((format, path.clone(), target));
             }
         }
     }
-    eprintln!("{checked} corpus trips, {} with problems", failures.len());
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut failures = Vec::new();
+        while let Some((format, path, target)) = trips.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if let Err(problem) = check(*target, path) {
+                failures.push(format!(
+                    "{format}/{} to {target}: {problem}",
+                    path.file_name().unwrap().to_string_lossy()
+                ));
+            }
+        }
+        failures
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            failures.extend(worker.join().expect("a check panicked"));
+        }
+    });
+    eprintln!(
+        "{} corpus trips, {} with problems",
+        trips.len(),
+        failures.len()
+    );
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
