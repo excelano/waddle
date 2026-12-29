@@ -34,6 +34,8 @@ pub enum Reason {
     Unsupported,
     /// The node was written as a placeholder, such as a picture without bytes.
     Placeholder,
+    /// A track was written without the audio or video its cues are timed to.
+    Recording,
 }
 
 impl fmt::Display for Warning {
@@ -44,6 +46,7 @@ impl fmt::Display for Warning {
                 write!(f, "{}: dropped, not supported by this target", self.node)
             }
             Reason::Placeholder => write!(f, "{}: written as a placeholder", self.node),
+            Reason::Recording => write!(f, "{}: written without its recording", self.node),
         }
     }
 }

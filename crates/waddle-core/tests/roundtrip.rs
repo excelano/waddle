@@ -24,6 +24,15 @@ use docling_core::{
 };
 use waddle_core::{Output, Target, docx, odp, ods, odt, xlsx};
 
+/// A 16 by 12 grey PNG.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0c, 0x08, 0x02, 0x00, 0x00, 0x00, 0xe4, 0x85, 0xaa,
+    0xd6, 0x00, 0x00, 0x00, 0x13, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xb8, 0x40, 0x22, 0x60,
+    0x18, 0xd5, 0x30, 0xaa, 0x01, 0x3b, 0x00, 0x00, 0x99, 0xc3, 0xd4, 0x10, 0x65, 0x6a, 0xad, 0xca,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 fn read_back(target: Target, bytes: Vec<u8>) -> DoclingDocument {
     let format = match target {
         Target::Odt => InputFormat::Odt,
@@ -313,6 +322,7 @@ fn a_track_a_labelled_text_and_a_furniture_text_follow_docling() {
         label: "footnote".into(),
         text: "a note".into(),
         href: Some("https://a.org/note".into()),
+        level: None,
     });
     doc.push(Node::FurnitureText {
         label: "page_footer".into(),
@@ -331,6 +341,95 @@ fn a_track_a_labelled_text_and_a_furniture_text_follow_docling() {
     }
 }
 
+/// A transcript is written as docling's Markdown prints it: the caption, the
+/// cover as a picture, then the cues. A recording it holds has no place in the
+/// package and is reported.
+#[test]
+fn a_track_item_is_its_caption_its_cover_and_its_cues() {
+    let cue = |text: &str| Node::Track {
+        track: docling_core::tree::TreeTrack {
+            start_time: 0.0,
+            end_time: 1.5,
+            identifier: None,
+            voice: None,
+        },
+        cue: text.into(),
+        inner: Box::new(Node::Paragraph { text: text.into() }),
+    };
+    let recording = docling_core::MediaRef {
+        mimetype: "video/mp4".into(),
+        uri: "video/1.mp4".into(),
+        data: None,
+    };
+    for (video, warnings) in [(None, 0), (Some(recording), 1)] {
+        let mut doc = DoclingDocument::new("t");
+        doc.push(Node::TrackItem {
+            caption: Some("Interview".into()),
+            cover: Some(docling_core::PictureImage {
+                mimetype: "image/png".into(),
+                width: 16,
+                height: 12,
+                data: PNG.to_vec(),
+                dpi: 72,
+                display_size: None,
+            }),
+            audio: None,
+            video,
+            children: vec![cue("first cue"), cue("second cue")],
+        });
+        for target in [Target::Odt, Target::Docx, Target::Odp] {
+            let (back, out) = trip(target, &doc);
+            let body = back.export_to_markdown();
+            let body = &body[body.find("Interview").expect("the caption returns")..];
+            assert_eq!(
+                body, "Interview\n\n<!-- image -->\n\nfirst cue\n\nsecond cue\n",
+                "{target:?}"
+            );
+            assert_eq!(
+                out.warnings.len(),
+                warnings,
+                "{target:?}: {:?}",
+                out.warnings
+            );
+            for warning in &out.warnings {
+                assert_eq!(
+                    warning.to_string(),
+                    "track_item: written without its recording"
+                );
+            }
+        }
+    }
+}
+
+/// A PDF heading a link covers comes as a labelled text with a level; it is a
+/// heading in every target, and at level 1 it opens a slide.
+#[test]
+fn a_labelled_text_with_a_level_is_a_heading() {
+    let mut doc = DoclingDocument::new("t");
+    for title in ["One", "Two"] {
+        doc.push(Node::LabeledText {
+            label: "section_header".into(),
+            text: title.into(),
+            href: Some("https://a.org/".into()),
+            level: Some(1),
+        });
+        doc.add_paragraph("body");
+    }
+    for target in [Target::Odt, Target::Docx, Target::Odp] {
+        let (back, out) = trip(target, &doc);
+        assert!(out.warnings.is_empty(), "{target:?}: {:?}", out.warnings);
+        let titles = back
+            .nodes
+            .iter()
+            .filter(|n| match n {
+                Node::Located { inner, .. } => matches!(**inner, Node::Heading { level: 1, .. }),
+                n => matches!(n, Node::Heading { level: 1, .. }),
+            })
+            .count();
+        assert_eq!(titles, 2, "{target:?}: {:?}", back.nodes);
+    }
+}
+
 /// The variants docling-core 2.49 added: a list text, the AsciiDoc reader's
 /// paragraph inside a list, is the paragraph every serializer but docling's
 /// Markdown list reads it as; an anchor, the `.doc` reader's bookmark, is a
@@ -345,6 +444,7 @@ fn a_list_text_is_a_paragraph_and_an_anchor_adds_no_node() {
         level: 1,
         text: "a list text".into(),
         glue: false,
+        item_child: false,
     });
     let mut expected = DoclingDocument::new("t");
     expected.add_paragraph("before");

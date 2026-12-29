@@ -197,6 +197,12 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
                 children,
                 ..
             } => body_text(children, out, anchors),
+            Node::TrackItem {
+                caption, children, ..
+            } => {
+                out.extend(caption.clone().map(Piece::from));
+                body_text(children, out, anchors);
+            }
             Node::Located { inner, .. }
             | Node::Prov { inner, .. }
             | Node::Commented { inner, .. }
@@ -428,6 +434,15 @@ fn count(nodes: &[Node], want: Want, target: Target) -> usize {
                 children,
                 ..
             } => count(children, want, target),
+            // A cover is written as a picture ahead of the cues.
+            Node::TrackItem {
+                cover, children, ..
+            } => {
+                let cover = cover.is_some()
+                    && want != Want::Tables
+                    && read_as_a_picture(target, cover.as_ref());
+                usize::from(cover) + count(children, want, target)
+            }
             Node::Located { inner, .. }
             | Node::Prov { inner, .. }
             | Node::Commented { inner, .. }

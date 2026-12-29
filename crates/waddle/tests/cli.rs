@@ -164,6 +164,33 @@ fn bare_doclang_finds_its_assets_and_writes_beside_itself() {
     assert_eq!(picture_in(&written), PNG);
 }
 
+/// A track's cover and frames are pictures too; missing one in the pairing
+/// would leave every picture in the document a placeholder.
+#[test]
+fn a_track_finds_its_cover_and_its_frames() {
+    let dir = scratch("track");
+    std::fs::write(dir.join("p.png"), PNG).unwrap();
+    let path = dir.join("talk.dclg");
+    std::fs::write(
+        &path,
+        r#"<doclang version="0.10"><track><cover><src uri="p.png"/></cover><bdiv/><seconds value="1"/><frame><src uri="p.png"/></frame>hello</track><picture><src uri="p.png"/></picture></doclang>"#,
+    )
+    .unwrap();
+    let out = waddle(&[path.to_str().unwrap(), "--to", "odt"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "", "every picture is found");
+    let written = std::fs::read(dir.join("talk.odt")).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(written)).unwrap();
+    let mut content = String::new();
+    archive
+        .by_name("content.xml")
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content.matches("<draw:image").count(), 3);
+    assert!(content.contains("hello"));
+}
+
 #[test]
 fn the_archive_carries_its_assets_and_standard_input_works() {
     let dir = scratch("dclx");

@@ -6,7 +6,7 @@
 
 use std::borrow::Borrow;
 
-use docling_core::Node;
+use docling_core::{Node, PictureImage};
 
 /// The DocLang-style name of a node's variant: `heading`, `list_item`,
 /// `page_break`. Wrappers name themselves, not what they wrap.
@@ -35,6 +35,7 @@ pub fn kind(node: &Node) -> &'static str {
         Node::CommentSection { .. } => "comment_section",
         Node::Commented { .. } => "commented",
         Node::Track { .. } => "track",
+        Node::TrackItem { .. } => "track_item",
         Node::Located { .. } => "located",
         Node::Prov { .. } => "prov",
         Node::ScriptText { .. } => "script_text",
@@ -64,6 +65,23 @@ pub fn content_end<N: Borrow<Node>>(nodes: &[N]) -> usize {
             )
         })
         .map_or(0, |i| i + 1)
+}
+
+/// What a track is written as before its cues, which is what docling's own
+/// serializers write there: its caption as a paragraph, then its cover, a
+/// slide video's poster frame, as a picture.
+pub(crate) fn track_lead(caption: Option<&str>, cover: Option<&PictureImage>) -> Vec<Node> {
+    let caption = caption.map(|text| Node::Paragraph { text: text.into() });
+    let cover = cover.map(|image| Node::Picture {
+        caption: None,
+        caption_href: None,
+        image: Some(image.clone()),
+        classification: None,
+        description: None,
+        caption_parent: Default::default(),
+        caption_location: None,
+    });
+    caption.into_iter().chain(cover).collect()
 }
 
 #[cfg(test)]

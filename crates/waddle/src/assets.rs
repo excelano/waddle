@@ -1,8 +1,8 @@
 //! Picture bytes, which docling's DocLang and JSON readers leave behind.
 //!
-//! Both readers hand back every picture with `image: None`; the DocLang
-//! reader says in its own doc comment that the `<src>` payload is not
-//! re-imported, and the JSON reader hard-codes it. This module reads the
+//! The DocLang reader hands back every picture with `image: None` and says in
+//! its own doc comment that the `<src>` payload is not re-imported; the JSON
+//! reader leaves a source it cannot read itself. This module reads the
 //! sources out of the input itself, in document order, and pairs them by
 //! ordinal with the picture nodes the reader produced in the same order.
 //! The pairing holds because both walks are the document's order; a count
@@ -43,8 +43,8 @@ pub fn resolve(doc: &mut DoclingDocument, input: &Input) -> Vec<String> {
         )];
     }
     let mut problems = Vec::new();
-    for (i, (source, node)) in sources.into_iter().zip(targets).enumerate() {
-        let (Some(uri), Node::Picture { image, .. }) = (source, node) else {
+    for (i, (source, target)) in sources.into_iter().zip(targets).enumerate() {
+        let (Some(uri), Some(image)) = (source, target) else {
             continue;
         };
         match load(&uri, input) {
@@ -55,26 +55,36 @@ pub fn resolve(doc: &mut DoclingDocument, input: &Input) -> Vec<String> {
     problems
 }
 
-/// The `<src uri>` of every `<picture>` in the DocLang, in document order,
-/// `None` for a picture without one.
+fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    node.children().find(|c| c.has_tag_name(name))
+}
+
+/// The `<src uri>` of every `<picture>` and track `<frame>` in the DocLang,
+/// and of every `<track>`'s cover, in document order, `None` where there is
+/// none. A track always has its place, since its node does not say whether the
+/// document gave it a cover.
 fn doclang_sources(xml: &str) -> Vec<Option<String>> {
     let Ok(dom) = roxmltree::Document::parse(xml) else {
         return Vec::new();
     };
     dom.descendants()
-        .filter(|n| n.has_tag_name("picture"))
-        .map(|p| {
-            p.children()
-                .find(|c| c.has_tag_name("src"))
+        .filter_map(|n| match n.tag_name().name() {
+            "picture" | "frame" => Some(Some(n)),
+            "track" => Some(child(n, "cover")),
+            _ => None,
+        })
+        .map(|holder| {
+            holder
+                .and_then(|h| child(h, "src"))
                 .and_then(|s| s.attribute("uri"))
                 .map(str::to_string)
         })
         .collect()
 }
 
-/// The image URI of every picture the JSON reader will produce, in the
-/// order it produces them: the body walked through its references, groups
-/// entered, furniture skipped.
+/// The image URI of every picture and track cover the JSON reader will
+/// produce, in the order it produces them: the body walked through its
+/// references, groups and tracks entered, furniture skipped.
 fn json_sources(bytes: &[u8]) -> Vec<Option<String>> {
     let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
@@ -98,9 +108,11 @@ fn json_walk(reference: &Value, root: &Value, out: &mut Vec<Option<String>>) {
     if item["content_layer"].as_str() == Some("furniture") {
         return;
     }
-    if path.starts_with("#/pictures/") {
+    let is_track = path.starts_with("#/tracks/");
+    if is_track || path.starts_with("#/pictures/") {
         out.push(item["image"]["uri"].as_str().map(str::to_string));
-    } else if path.starts_with("#/groups/")
+    }
+    if (is_track || path.starts_with("#/groups/"))
         && let Some(children) = item["children"].as_array()
     {
         for child in children {
@@ -109,12 +121,21 @@ fn json_walk(reference: &Value, root: &Value, out: &mut Vec<Option<String>>) {
     }
 }
 
-/// Every picture or chart node, in document order, wrappers entered and
-/// table cells walked row by row. Exhaustive so a new variant is decided.
-fn collect<'a>(nodes: &'a mut [Node], out: &mut Vec<&'a mut Node>) {
+/// Where each picture's bytes go, in document order, wrappers entered and
+/// table cells walked row by row: a picture's image, a track's cover, and
+/// `None` for a chart, which holds no bytes. Exhaustive so a new variant is
+/// decided.
+fn collect<'a>(nodes: &'a mut [Node], out: &mut Vec<Option<&'a mut Option<PictureImage>>>) {
     for node in nodes {
         match node {
-            Node::Picture { .. } | Node::Chart { .. } => out.push(node),
+            Node::Picture { image, .. } => out.push(Some(image)),
+            Node::Chart { .. } => out.push(None),
+            Node::TrackItem {
+                cover, children, ..
+            } => {
+                out.push(Some(cover));
+                collect(children, out);
+            }
             Node::Group { children, .. } => collect(children, out),
             Node::Furniture { inner, .. }
             | Node::Located { inner, .. }
@@ -224,6 +245,32 @@ mod tests {
                 None,
                 Some("data:image/png;base64,AA==".to_string())
             ]
+        );
+    }
+
+    #[test]
+    fn a_track_has_a_source_for_its_cover_and_each_frame() {
+        let xml = r#"<doclang><picture><src uri="a.png"/></picture><track><cover><src uri="cover.png"/></cover><bdiv/><seconds value="1"/><frame><src uri="frame.png"/></frame>hi</track><track><bdiv/><seconds value="1"/>hi</track><picture><src uri="b.png"/></picture></doclang>"#;
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            doclang_sources(xml),
+            vec![
+                some("a.png"),
+                some("cover.png"),
+                some("frame.png"),
+                None,
+                some("b.png")
+            ]
+        );
+        let json = serde_json::json!({
+            "body": {"children": [{"$ref": "#/tracks/0"}, {"$ref": "#/pictures/1"}]},
+            "tracks": [{"image": {"uri": "cover.png"}, "children": [{"$ref": "#/texts/0"}, {"$ref": "#/pictures/0"}]}],
+            "texts": [{"text": "hi"}],
+            "pictures": [{"image": {"uri": "frame.png"}}, {"image": {"uri": "b.png"}}]
+        });
+        assert_eq!(
+            json_sources(json.to_string().as_bytes()),
+            vec![some("cover.png"), some("frame.png"), some("b.png")]
         );
     }
 

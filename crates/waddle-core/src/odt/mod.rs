@@ -17,7 +17,7 @@ use crate::inline::{
 };
 use crate::list::Style as ListStyle;
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
-use crate::node::kind;
+use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::xml;
@@ -322,6 +322,19 @@ impl Writer {
                 children,
                 ..
             } => self.nodes(children),
+            Node::TrackItem {
+                caption,
+                cover,
+                audio,
+                video,
+                children,
+            } => {
+                if audio.is_some() || video.is_some() {
+                    self.warn(node, Reason::Recording);
+                }
+                self.nodes(&track_lead(caption.as_deref(), cover.as_ref()));
+                self.nodes(children);
+            }
             Node::Located { inner, .. }
             | Node::Prov { inner, .. }
             | Node::Commented { inner, .. }

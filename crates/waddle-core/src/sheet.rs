@@ -13,6 +13,7 @@
 
 use docling_core::{ContentLayer, Node, Table};
 
+use crate::node::track_lead;
 use crate::report::{Reason, Warning};
 
 /// One sheet: its name, its cells as a rectangular grid of strings, and how
@@ -106,6 +107,19 @@ impl Walk {
                 };
                 self.nodes(children);
                 self.group_name = outer;
+            }
+            Node::TrackItem {
+                caption,
+                cover,
+                audio,
+                video,
+                children,
+            } => {
+                if audio.is_some() || video.is_some() {
+                    self.warn(node, Reason::Recording);
+                }
+                self.nodes(&track_lead(caption.as_deref(), cover.as_ref()));
+                self.nodes(children);
             }
             Node::Located { inner, .. }
             | Node::Prov { inner, .. }

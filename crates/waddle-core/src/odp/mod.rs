@@ -18,11 +18,14 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
+use std::borrow::Cow;
+
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::Error;
 use crate::inline::{self, Run};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
+use crate::node::track_lead;
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::target::Target;
@@ -105,7 +108,7 @@ impl Writer {
     /// The transparent nodes resolved away, so the slide rule sees the
     /// document's own order. A dropped layer is reported here rather than
     /// reaching the split and becoming a slide boundary.
-    fn flatten<'a>(&mut self, nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+    fn flatten<'a>(&mut self, nodes: &'a [Node], out: &mut Vec<Cow<'a, Node>>) {
         for node in nodes {
             match node {
                 Node::Group {
@@ -113,6 +116,23 @@ impl Writer {
                     children,
                     ..
                 } => self.flatten(children, out),
+                Node::TrackItem {
+                    caption,
+                    cover,
+                    audio,
+                    video,
+                    children,
+                } => {
+                    if audio.is_some() || video.is_some() {
+                        self.warn(node, Reason::Recording);
+                    }
+                    let lead = track_lead(caption.as_deref(), cover.as_ref());
+                    out.extend(lead.into_iter().map(Cow::Owned));
+                    self.flatten(children, out);
+                }
+                // Resolved here because one with a level is a heading, and a
+                // level 1 heading is a slide boundary.
+                Node::LabeledText { .. } => out.push(node.labeled_as_paragraph()),
                 Node::Located { inner, .. }
                 | Node::Prov { inner, .. }
                 | Node::Commented { inner, .. }
@@ -143,7 +163,6 @@ impl Writer {
                 | Node::Code { .. }
                 | Node::Formula { .. }
                 | Node::Caption { .. }
-                | Node::LabeledText { .. }
                 | Node::FieldRegion { .. }
                 | Node::InlineGroup { .. }
                 | Node::ScriptText { .. }
@@ -151,7 +170,7 @@ impl Writer {
                 | Node::PageBreak
                 | Node::Table(_)
                 | Node::Picture { .. }
-                | Node::Chart { .. } => out.push(node),
+                | Node::Chart { .. } => out.push(Cow::Borrowed(node)),
             }
         }
     }
@@ -256,6 +275,7 @@ impl Writer {
             | Node::Prov { .. }
             | Node::Commented { .. }
             | Node::Track { .. }
+            | Node::TrackItem { .. }
             | Node::DoclangOnly(_)
             | Node::Furniture { .. }
             | Node::FurnitureText { .. }
@@ -367,6 +387,7 @@ impl Writer {
             | Node::Prov { .. }
             | Node::Commented { .. }
             | Node::Track { .. }
+            | Node::TrackItem { .. }
             | Node::DoclangOnly(_)
             | Node::Furniture { .. }
             | Node::FurnitureText { .. }
@@ -447,6 +468,7 @@ impl Writer {
             | Node::Prov { .. }
             | Node::Commented { .. }
             | Node::Track { .. }
+            | Node::TrackItem { .. }
             | Node::DoclangOnly(_)
             | Node::Furniture { .. }
             | Node::FurnitureText { .. }
@@ -591,9 +613,10 @@ impl Writer {
 /// The slide rule. A level 1 heading starts a slide and titles it, a page
 /// break starts an untitled one, and content before either opens the first
 /// slide. A document with no split point at all is one slide.
-fn split<'a>(nodes: &[&'a Node]) -> Vec<Slide<'a>> {
+fn split<'a>(nodes: &'a [Cow<'a, Node>]) -> Vec<Slide<'a>> {
     let mut slides: Vec<Slide<'a>> = Vec::new();
     for node in nodes {
+        let node = node.as_ref();
         match node {
             Node::Heading { level: 1, text } => slides.push(Slide {
                 title: Some(text),
@@ -624,6 +647,7 @@ fn split<'a>(nodes: &[&'a Node]) -> Vec<Slide<'a>> {
             | Node::Prov { .. }
             | Node::Commented { .. }
             | Node::Track { .. }
+            | Node::TrackItem { .. }
             | Node::DoclangOnly(_)
             | Node::Furniture { .. }
             | Node::FurnitureText { .. }
@@ -670,6 +694,7 @@ fn takes_own_frame(node: &Node) -> bool {
         | Node::Prov { .. }
         | Node::Commented { .. }
         | Node::Track { .. }
+        | Node::TrackItem { .. }
         | Node::DoclangOnly(_)
         | Node::Furniture { .. }
         | Node::FurnitureText { .. }
