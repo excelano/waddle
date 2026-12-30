@@ -1399,8 +1399,9 @@ fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
 }
 
 /// A document read from docling's own JSON, which has what the node list
-/// cannot say: which furniture is a header, and what a comment is about.
-fn with_a_margin() -> DoclingDocument {
+/// cannot say: which furniture is a header, and what a comment is about. The
+/// comment is on the numbered ones of its two paragraphs.
+fn with_a_margin(commented: &[usize]) -> DoclingDocument {
     let text = |n: usize, parent: &str, layer: &str, text: &str, more: &str| {
         format!(
             r##"{{"self_ref":"#/texts/{n}","parent":{{"$ref":"{parent}"}},"children":[],"content_layer":"{layer}","label":"text","prov":[],"orig":"{text}","text":"{text}"{more}}}"##
@@ -1411,14 +1412,17 @@ fn with_a_margin() -> DoclingDocument {
             r##"{{"self_ref":"#/groups/{n}","parent":{{"$ref":"#/body"}},"children":[{{"$ref":"#/texts/{child}"}}],"content_layer":"{layer}","name":"{name}","label":"{label}"}}"##
         )
     };
-    let on = r##","comments":[{"$ref":"#/groups/2"}]"##;
+    let on = |n: usize| match commented.contains(&n) {
+        true => r##","comments":[{"$ref":"#/groups/2"}]"##,
+        false => "",
+    };
     let json = format!(
         r##"{{"schema_name":"DoclingDocument","version":"1.12.0","name":"t","furniture":{{"self_ref":"#/furniture","children":[],"content_layer":"furniture","name":"_root_","label":"unspecified"}},"body":{{"self_ref":"#/body","children":[{{"$ref":"#/texts/0"}},{{"$ref":"#/texts/1"}},{{"$ref":"#/groups/0"}},{{"$ref":"#/groups/1"}},{{"$ref":"#/groups/2"}}],"content_layer":"body","name":"_root_","label":"unspecified"}},"groups":[{},{},{}],"texts":[{},{},{},{},{}],"pictures":[],"tables":[],"key_value_items":[],"form_items":[],"pages":{{}}}}"##,
         group(0, "furniture", "section", "page header", 2),
         group(1, "furniture", "section", "page footer", 3),
         group(2, "notes", "comment_section", "comment-0", 4),
-        text(0, "#/body", "body", "Same words", ""),
-        text(1, "#/body", "body", "Same words", on),
+        text(0, "#/body", "body", "Same words", on(0)),
+        text(1, "#/body", "body", "Same words", on(1)),
         text(2, "#/groups/0", "furniture", "Running head", ""),
         text(3, "#/groups/1", "furniture", "Running foot", ""),
         text(
@@ -1441,7 +1445,7 @@ fn with_a_margin() -> DoclingDocument {
 
 #[test]
 fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
-    let doc = with_a_margin();
+    let doc = with_a_margin(&[1]);
     for target in [Target::Odt, Target::Docx] {
         let (back, out) = trip(target, &doc);
         assert!(out.warnings.is_empty(), "{target:?}: {:?}", out.warnings);
@@ -1477,6 +1481,51 @@ fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
             "{note}"
         );
         assert!(note.ends_with("]: Why & how?"), "{note}");
+        assert_fixed_point_for(target, &back);
+    }
+}
+
+/// One comment over two paragraphs is one comment in the package, from the
+/// first to the last. The ODF reader takes a comment to be where it starts.
+#[test]
+fn a_comment_over_several_paragraphs_is_written_once() {
+    let doc = with_a_margin(&[0, 1]);
+    for (target, name, written, start, end, anchors) in [
+        (
+            Target::Odt,
+            "content.xml",
+            "<office:annotation ",
+            "<office:annotation office:name=\"comment0\">",
+            "<office:annotation-end office:name=\"comment0\"/>",
+            1,
+        ),
+        (
+            Target::Docx,
+            "word/document.xml",
+            "<w:commentReference ",
+            "<w:commentRangeStart w:id=\"0\"/>",
+            "<w:commentRangeEnd w:id=\"0\"/>",
+            2,
+        ),
+    ] {
+        let (back, out) = trip(target, &doc);
+        assert!(out.warnings.is_empty(), "{target:?}: {:?}", out.warnings);
+        let body = package_part(&out.bytes, name);
+        assert_eq!(body.matches(written).count(), 1, "{body}");
+        let at = |what: &str| body.find(what).expect(what);
+        let first = at("Same words");
+        let last = body.rfind("Same words").unwrap();
+        assert!(
+            at(start) < first && first < last && last < at(end),
+            "{body}"
+        );
+        let tree = back.item_tree().expect("a tree");
+        let sections = tree.items.iter().filter(|i| {
+            matches!(&i.kind, docling_core::tree::TreeKind::Group { label, .. } if label == "comment_section")
+        });
+        assert_eq!(sections.count(), 1, "{target:?}");
+        let commented = tree.items.iter().filter(|i| !i.comments.is_empty());
+        assert_eq!(commented.count(), anchors, "{target:?}");
         assert_fixed_point_for(target, &back);
     }
 }

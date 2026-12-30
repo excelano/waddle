@@ -16,7 +16,7 @@ use crate::inline::{
     plain,
 };
 use crate::list::Style as ListStyle;
-use crate::margin::{Comment, Margin};
+use crate::margin::{Comment, Margin, Marks};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -56,10 +56,10 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         ..Writer::default()
     };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
-    let left = writer.margin.comments_left();
-    if !left.is_empty() {
+    if let Some(left) = writer.margin.comments_left() {
         writer.body.push_str("<text:p>");
-        writer.annotations(&left);
+        writer.comments_from(&left);
+        writer.comments_to(&left);
         writer.body.push_str("</text:p>\n");
     }
     let styles = writer.styles_with_edges();
@@ -604,6 +604,7 @@ impl Writer {
             ));
         }
         let comments = self.margin.comments_on(runs);
+        self.comments_from(&comments);
         let runs = merge_adjacent(outside_links(runs));
         let mut at_start = true;
         let mut open_href: Option<&str> = None;
@@ -634,28 +635,47 @@ impl Writer {
         if open_href.is_some() {
             self.body.push_str("</text:a>");
         }
-        self.annotations(&comments);
+        self.comments_to(&comments);
     }
 
-    fn annotations(&mut self, comments: &[Comment]) {
-        for comment in comments {
-            self.body.push_str("<office:annotation>");
-            for (name, value) in [
-                ("dc:creator", &comment.author),
-                ("dc:date", &comment.date),
-                ("meta:creator-initials", &comment.initials),
-            ] {
-                if let Some(value) = value {
-                    self.body
-                        .push_str(&format!("<{name}>{}</{name}>", xml::text(value)));
-                }
+    /// The comments that go on past this paragraph, each named for its end.
+    fn comments_from(&mut self, marks: &Marks) {
+        for (number, comment) in &marks.starts {
+            if !marks.ends.contains(number) {
+                self.annotation(comment, &format!(" office:name=\"comment{number}\""));
             }
-            for line in comment.text.split('\n') {
-                self.body
-                    .push_str(&format!("<text:p>{}</text:p>", xml::text(line)));
-            }
-            self.body.push_str("</office:annotation>");
         }
+    }
+
+    /// The comments on this paragraph alone, and the ends of the others.
+    fn comments_to(&mut self, marks: &Marks) {
+        for number in &marks.ends {
+            match marks.starts.iter().find(|(started, _)| started == number) {
+                Some((_, comment)) => self.annotation(comment, ""),
+                None => self.body.push_str(&format!(
+                    "<office:annotation-end office:name=\"comment{number}\"/>"
+                )),
+            }
+        }
+    }
+
+    fn annotation(&mut self, comment: &Comment, attrs: &str) {
+        self.body.push_str(&format!("<office:annotation{attrs}>"));
+        for (name, value) in [
+            ("dc:creator", &comment.author),
+            ("dc:date", &comment.date),
+            ("meta:creator-initials", &comment.initials),
+        ] {
+            if let Some(value) = value {
+                self.body
+                    .push_str(&format!("<{name}>{}</{name}>", xml::text(value)));
+            }
+        }
+        for line in comment.text.split('\n') {
+            self.body
+                .push_str(&format!("<text:p>{}</text:p>", xml::text(line)));
+        }
+        self.body.push_str("</office:annotation>");
     }
 
     fn span_name(&mut self, span: Span) -> String {

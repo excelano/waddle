@@ -326,7 +326,7 @@ no node and is built from the tree.
 | Content | ODT | DOCX |
 |---|---|---|
 | Page header and footer | `style:header` and `style:footer` in the master page of `styles.xml`, with the automatic styles they use | `word/header1.xml` and `word/footer1.xml`, each with its own relationships, named by the section as `default` |
-| Comment | `office:annotation` at the end of the paragraph it is on, with `dc:creator`, `dc:date` and `meta:creator-initials` | `word/comments.xml`, with a range around the paragraph's runs |
+| Comment | `office:annotation` with `dc:creator`, `dc:date` and `meta:creator-initials`, at the end of the paragraph it is on; over several paragraphs, at the start of the first and named, with an `office:annotation-end` at the end of the last | `word/comments.xml`, with a range from the first run of the first paragraph it is on to the last run of the last |
 
 docling gives a comment as one line, `[author: Name (initials), time: date]:
 text`, which is taken apart into the attributes the formats have. A paragraph
@@ -582,8 +582,10 @@ the list, so the Markdown differs.
 
 Everything on the furniture, notes and invisible layers is dropped on the way
 out, apart from the header, the footer and the comments that ODT and DOCX take
-(§5). The DOCX reader records no comment on a list item, so one written there
-comes back with its text and without its place.
+(§5). The DOCX reader records no comment on a list item, and the ODF reader none
+on a paragraph with more than one format, so one written there comes back with
+its text and without its place. The ODF reader records a comment over several
+paragraphs on the first of them.
 
 The writer reports each of these as a warning naming the node and the
 reason, and `--strict` turns any of them into a refusal.

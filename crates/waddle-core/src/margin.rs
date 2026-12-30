@@ -8,7 +8,7 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use docling_core::tree::{ItemTree, TreeItem, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, InlineRun, Node};
@@ -29,14 +29,34 @@ pub struct Comment {
     key: String,
 }
 
+/// The comments that start and end at one paragraph. A number counts the
+/// comments in the order they start, from 0.
+#[derive(Debug, Default)]
+pub struct Marks {
+    pub starts: Vec<(usize, Comment)>,
+    pub ends: Vec<usize>,
+}
+
+/// A comment on the body, and how far the walk is through its paragraphs.
+#[derive(Debug)]
+struct Placed {
+    comment: Comment,
+    paragraphs_left: usize,
+    number: Option<usize>,
+}
+
 /// The margins of one document, and what the walk has written of them.
 #[derive(Debug, Default)]
 pub struct Margin {
     pub header: Vec<Node>,
     pub footer: Vec<Node>,
-    /// The comments of a paragraph, by its letters and which of the
-    /// paragraphs with those letters it is.
-    comments: HashMap<(String, usize), Vec<Comment>>,
+    /// The comments of a paragraph, as keys of `placed`, by its letters and
+    /// which of the paragraphs with those letters it is.
+    comments: HashMap<(String, usize), Vec<usize>>,
+    /// The comments on paragraphs, by their item in docling's tree.
+    placed: BTreeMap<usize, Placed>,
+    /// How many comments have started.
+    started: usize,
     /// Every comment, in document order.
     all: Vec<Comment>,
     /// How many paragraphs with these letters have been written.
@@ -156,47 +176,73 @@ impl Margin {
     }
 
     fn comments_at(&mut self, tree: &ItemTree, at: (String, usize), comments: &[usize]) {
-        let found: Vec<Comment> = comments
-            .iter()
-            .map(|&id| &tree.items[id])
-            .flat_map(|item| match item_text(item) {
-                Some(text) => vec![Comment::parse(text)],
-                // A thread: the comment, then its replies.
-                None => item
-                    .children
-                    .iter()
-                    .filter_map(|&c| item_text(&tree.items[c]))
-                    .map(Comment::parse)
-                    .collect(),
-            })
-            .collect();
+        // An item with no text is a thread: the comment, then its replies.
+        let lines = comments.iter().flat_map(|id| {
+            let item = &tree.items[*id];
+            match item_text(item) {
+                Some(_) => std::slice::from_ref(id),
+                None => &item.children,
+            }
+        });
+        let mut found = Vec::new();
+        for &id in lines {
+            let Some(text) = item_text(&tree.items[id]).filter(|_| !found.contains(&id)) else {
+                continue;
+            };
+            let placed = self.placed.entry(id).or_insert_with(|| Placed {
+                comment: Comment::parse(text),
+                paragraphs_left: 0,
+                number: None,
+            });
+            placed.paragraphs_left += 1;
+            found.push(id);
+        }
         if !found.is_empty() {
-            self.comments.entry(at).or_default().extend(found);
+            self.comments.insert(at, found);
         }
     }
 
-    /// The comments on the paragraph about to be written.
-    pub fn comments_on(&mut self, runs: &[Run]) -> Vec<Comment> {
+    /// The comments that start or end at the paragraph about to be written.
+    pub fn comments_on(&mut self, runs: &[Run]) -> Marks {
+        let mut marks = Marks::default();
         if self.comments.is_empty() {
-            return Vec::new();
+            return marks;
         }
         let key = key(&runs.iter().map(|r| r.text.as_str()).collect::<String>());
         let nth = self.seen.entry(key.clone()).or_default();
         let found = self.comments.remove(&(key, *nth)).unwrap_or_default();
         *nth += 1;
-        self.written.extend(found.iter().map(|c| c.key.clone()));
-        found
+        for id in found {
+            let placed = self.placed.get_mut(&id).expect("placed with its paragraph");
+            let number = *placed.number.get_or_insert_with(|| {
+                let number = self.started;
+                self.started += 1;
+                self.written.insert(placed.comment.key.clone());
+                marks.starts.push((number, placed.comment.clone()));
+                number
+            });
+            placed.paragraphs_left -= 1;
+            if placed.paragraphs_left == 0 {
+                marks.ends.push(number);
+            }
+        }
+        marks
     }
 
-    /// The comments no written paragraph took: on a table or a picture, or on
-    /// nothing docling could name.
-    pub fn comments_left(&mut self) -> Vec<Comment> {
+    /// The comments no written paragraph took, on a table or a picture or on
+    /// nothing docling could name, and the end of any whose last paragraph
+    /// was not written.
+    pub fn comments_left(&mut self) -> Option<Marks> {
         let left: Vec<Comment> = std::mem::take(&mut self.all)
             .into_iter()
             .filter(|c| !self.written.contains(&c.key))
             .collect();
         self.written.extend(left.iter().map(|c| c.key.clone()));
-        left
+        let open = self.placed.values().filter(|p| p.paragraphs_left > 0);
+        let mut ends: Vec<usize> = open.filter_map(|p| p.number).collect();
+        ends.extend(self.started..self.started + left.len());
+        let starts = (self.started..).zip(left).collect();
+        (!ends.is_empty()).then_some(Marks { starts, ends })
     }
 
     /// A node off the body, reported at the end unless it was written here.

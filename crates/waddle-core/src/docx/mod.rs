@@ -18,7 +18,7 @@ use crate::inline::{
     plain,
 };
 use crate::list::Style as ListStyle;
-use crate::margin::{Comment, Margin};
+use crate::margin::{Comment, Margin, Marks};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -65,8 +65,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         ..Writer::default()
     };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
-    let left = writer.margin.comments_left();
-    if !left.is_empty() {
+    if let Some(left) = writer.margin.comments_left() {
         writer.body.push_str("<w:p>");
         writer.runs_under(&[], left);
         writer.body.push_str("</w:p>\n");
@@ -188,7 +187,8 @@ pub(super) struct Writer {
     /// Bookmarks written, for each one's `w:id`.
     bookmarks_written: usize,
     margin: Margin,
-    /// The comments written, each one's `w:id` its place here.
+    /// The comments written, each one's `w:id` its place here, which is its
+    /// number in [`Marks`].
     comments: Vec<Comment>,
     /// The header and footer references of the section.
     section: String,
@@ -783,13 +783,13 @@ impl Writer {
         self.runs_under(runs, comments);
     }
 
-    /// The runs of one paragraph, with the comments on them.
-    fn runs_under(&mut self, runs: &[Run], comments: Vec<Comment>) {
-        let ids = self.comments.len()..self.comments.len() + comments.len();
-        self.comments.extend(comments);
-        for id in ids.clone() {
+    /// The runs of one paragraph, between the comments that start before them
+    /// and the ones that end after.
+    fn runs_under(&mut self, runs: &[Run], comments: Marks) {
+        for (id, comment) in comments.starts {
             self.body
                 .push_str(&format!("<w:commentRangeStart w:id=\"{id}\"/>"));
+            self.comments.push(comment);
         }
         let runs = merge_adjacent(outside_links(runs));
         let mut open_href: Option<&str> = None;
@@ -827,7 +827,7 @@ impl Writer {
         if open_href.is_some() {
             self.body.push_str("</w:hyperlink>");
         }
-        for id in ids {
+        for id in comments.ends {
             self.body.push_str(&format!(
                 "<w:commentRangeEnd w:id=\"{id}\"/><w:r><w:commentReference w:id=\"{id}\"/></w:r>"
             ));

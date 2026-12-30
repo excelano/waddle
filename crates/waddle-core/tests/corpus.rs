@@ -339,6 +339,16 @@ fn ampersand_links_in_docx(target: Target, name: &str) -> bool {
     target == Target::Docx && AMPERSAND_LINKS_IN_DOCX.contains(&name)
 }
 
+/// The corpus documents whose comments change place on an ODT trip: the ODF
+/// reader records none on a paragraph with more than one format, so the next
+/// trip writes it after the content, and records one on a paragraph whose only
+/// other format was a formula, which returns as text. DESIGN.md §6.
+const COMMENTS_ON_FORMATS_IN_ODT: &[&str] = &["pandoc_comment_ranges.docx"];
+
+fn comments_on_formats_in_odt(target: Target, name: &str) -> bool {
+    target == Target::Odt && COMMENTS_ON_FORMATS_IN_ODT.contains(&name)
+}
+
 /// Whether every picture with data returns with data: in DOCX, only when the
 /// writer draws a PNG for each SVG.
 fn svg_comes_back(target: Target) -> bool {
@@ -633,6 +643,8 @@ fn beside(target: Target, doc: &DoclingDocument) -> Beside {
         TreeKind::Text { text, .. } => comment_words(text),
         _ => String::new(),
     };
+    let inline = |id: usize| matches!(&tree.items[id].kind, TreeKind::Group { label, .. } if label == "inline");
+    let mut started = HashSet::new();
     for (id, item) in tree.items.iter().enumerate() {
         if let TreeKind::Group { label, .. } = &item.kind
             && label == "comment_section"
@@ -653,17 +665,25 @@ fn beside(target: Target, doc: &DoclingDocument) -> Beside {
         if unplaced {
             continue;
         }
+        // A comment is on a paragraph, whichever of its runs docling names.
+        let paragraph = item.parent.filter(|&p| inline(p)).unwrap_or(id);
         for &comment in &item.comments {
+            // The ODF reader records a comment where it starts, and there only
+            // on a paragraph of one format.
+            if target == Target::Odt && (!started.insert(comment) || inline(paragraph)) {
+                continue;
+            }
             let of = std::iter::once(comment).chain(tree.items[comment].children.iter().copied());
             for line in of.map(text).filter(|t| !t.is_empty()) {
                 found
                     .anchored
-                    .push(format!("{line} on {}", item_words(&tree, id)));
+                    .push(format!("{line} on {}", item_words(&tree, paragraph)));
             }
         }
     }
     found.comments.sort();
     found.anchored.sort();
+    found.anchored.dedup();
     found
 }
 
@@ -743,7 +763,11 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         ));
     }
     if keeps_margins(target) {
-        let (beside, beside_back) = (beside(target, &doc), beside(target, &back));
+        let (mut beside, mut beside_back) = (beside(target, &doc), beside(target, &back));
+        if comments_on_formats_in_odt(target, &name) {
+            beside.anchored.clear();
+            beside_back.anchored.clear();
+        }
         if beside != beside_back {
             problems.push(format!("beside the body {beside:?} became {beside_back:?}"));
         }
@@ -767,6 +791,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         && !sparse_in_a_sheet(target, &name)
         && !orphan_texts_in_docx(target, &name)
         && !ampersand_links_in_docx(target, &name)
+        && !comments_on_formats_in_odt(target, &name)
     {
         let first = again
             .nodes()
