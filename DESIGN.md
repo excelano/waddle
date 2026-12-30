@@ -225,7 +225,9 @@ link targets are copied onto them aligned character by character with
 whitespace set aside, and only for a paragraph whose runs carry no edge
 whitespace at all is the Markdown's space, or its line breaks, put between two
 runs where it has any. A formula, and code the Markdown has as written, are the
-same characters on both sides and are not read as Markdown first. A space
+same characters on both sides and are not read as Markdown first. A list item, a heading
+and a table cell have no runs, only `$...$` in their Markdown, so there the item tree says
+which of them are formulas and which are prices. A space
 between two runs is linked only when both sides are. Brackets inside a link's anchor balance, as CommonMark has them, because
 Wikipedia writes its citation marks as `[[ 1 ]](#note)`.
 
@@ -299,7 +301,7 @@ not repeated.
 | Picture | the caption first, under the caption's hyperlink annotation as in ODT, then `w:drawing` with an inline `a:blip r:embed` and the bytes under `word/media/` with the extension the media type names, since the reader names the type from the extension; an SVG picture is a PNG drawn from it at twice 96 dpi for its size on the page, as the blip every reader draws, with the SVG attached through Word's `asvg:svgBlip` extension, which Word 2016 and later draw instead, and the reader, which cannot measure an SVG, reads the PNG; a node without bytes gets the gray PNG; a description whose provenance is `alt_text` is the `descr` of `wp:docPr`, where the reader reads an author's alt text, and a description of any other provenance is not written, because it would return claiming to be one |
 | ScriptText, table footnotes, Chart, Formula, Caption, LabeledText, FieldRegion, TextDump, Group, TrackItem and the wrappers | as for ODT, except that an empty DocLang-only paragraph is not written: it is the text the reader leaves after a table for each multi-run paragraph in its cells, and written as a blank `w:p` it would return as a visible one |
 | PageBreak | `w:br w:type="page"` in its own paragraph; the reader returns it as an empty text node; one with nothing written after it is not written (above) |
-| Anchor | `w:bookmarkStart w:name` and `w:bookmarkEnd` at the start of the next paragraph with text, as for ODT; the reader names the destination after the bookmark, or after the heading's text when the paragraph is a heading. Every heading also carries a bookmark named with the Pandoc identifier of its text, numbered `-1`, `-2` on a repeat as Pandoc does, so a link to a heading's generated identifier resolves |
+| Anchor | `w:bookmarkStart w:name` and `w:bookmarkEnd` at the start of the next paragraph with text, as for ODT; the reader names the destination after the bookmark, or after the heading's text when the paragraph is a heading. Every heading also carries a bookmark named with the Pandoc identifier of its text, numbered `-1`, `-2` on a repeat as Pandoc does, so a link to a heading's generated identifier resolves; an identifier over 40 characters, where Word cuts a name, is shortened with a hash of itself in the bookmark and in the links alike |
 
 Style names avoid `heading`, `title` and `code` except where they mean it:
 the reader reads a style called `TableHeading` as a heading. The stock

@@ -26,14 +26,17 @@ waddle --install-skill | --uninstall-skill
 
 The first bytes decide: `PK` is the DocLang archive (a zip), a `{` after optional
 whitespace is docling JSON, a `<` is bare DocLang. A UTF-8 byte-order mark is skipped.
-Anything else is exit 1 with `is not DocLang, a DocLang archive or docling JSON`. The
+Anything else is exit 1 with `is not DocLang, a DocLang archive or docling JSON`, and so
+is JSON whose `schema_name` is not `DoclingDocument`. The
 extension is never consulted, so a misnamed file still converts.
 
 ## Output path
 
 Beside the input by default, same stem, the target's extension. `-o` naming an existing
 directory writes inside it, named by the input's stem, or `waddle.<ext>` for standard
-input. `-o` naming anything else is the file path, taken as given. A taken name is
+input. `-o` naming anything else is the file path, taken as given, except that a name
+ending in another format waddle writes, `-o report.odt` with `--to docx`, is refused with
+exit 2. A taken name is
 numbered: `name (1).ext`, `name (2).ext`, the first free one. The path written is the
 only thing on stdout.
 
@@ -50,10 +53,12 @@ waddle: 3 nodes dropped or degraded:
 ```
 
 The node names are DocLang's: `paragraph`, `list_item`, `picture`, `furniture`,
-`comment_section`, `page_furniture`. The reasons are three: `dropped, on the <layer> layer`
+`comment_section`, `page_furniture`, and `slide` for one of an ODP. The reasons are: `dropped, on the <layer> layer`
 for content on the furniture, notes or invisible layer; `dropped, not supported by this
 target` for a node the release has no construct for; `written as a placeholder` for a
-picture without bytes.
+picture without bytes; `written without its recording` for a track whose audio or video is
+not in the package; and `slide N: too full, its end runs off the bottom` for a slide with
+more on it than fits at the smallest text size.
 
 Asset problems are reported the same way: `N picture sources in the input and M pictures
 in the document; pictures are left as placeholders` when the count does not pair, and
@@ -63,8 +68,9 @@ path outside the input's directory.
 ## Exit codes
 
 `0` success, including a dry run and a run with warnings. `1` bad input: unreadable,
-unrecognized, unreadable by docling, unwritable destination, or `--strict` refused.
-`2` bad command line: unknown flag, missing `--to`, `-` without `-o`.
+unrecognized, JSON that is not docling's, unreadable by docling, unwritable destination, or `--strict` refused.
+`2` bad command line: unknown flag, missing `--to`, `-` without `-o`, an `-o` name
+that ends in another format.
 
 ## What each target keeps
 
@@ -95,7 +101,8 @@ table gets one empty sheet, because Excel refuses a workbook with none.
 
 ODP: a level 1 heading starts a slide and becomes its title, a page break starts a slide
 with no title, and a document with neither is one slide. Deeper headings, text, lists,
-tables and pictures go on the slide in order; an ordered list comes back unordered, and a
+tables and pictures go on the slide in order, one under another, and a full slide gets
+smaller text, down to 10 pt; an ordered list comes back unordered, and a
 block nested in a table cell is written as its text.
 
 ## The library
@@ -108,5 +115,5 @@ for warning in &out.warnings { eprintln!("{warning}"); }
 
 `waddle_core` re-exports `docling_core`, so a caller uses the model version the crate was
 built against. `Output { bytes, warnings }`; `Warning { node, reason }` with
-`Reason::{Layer(&str), Unsupported, Placeholder}`; `Target::{Odt, Docx, Ods, Odp, Xlsx}` with
+`Reason::{Layer(&str), Unsupported, Placeholder, Recording, TooFull(usize)}`; `Target::{Odt, Docx, Ods, Odp, Xlsx}` with
 `extension()` and `media_type()`.
