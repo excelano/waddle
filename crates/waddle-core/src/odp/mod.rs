@@ -29,8 +29,10 @@ use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::Error;
 use crate::inline::{self, Formulas, Run};
+use crate::list::{Style as ListStyle, items};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::track_lead;
+use crate::odt::list::{self, Step};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::target::Target;
@@ -121,6 +123,7 @@ struct Writer {
     columns: usize,
     warnings: Vec<Warning>,
     pictures: Vec<Picture>,
+    lists: Vec<ListStyle>,
     formulas: Formulas,
 }
 
@@ -229,12 +232,12 @@ impl Writer {
         // Text accumulates into one frame; a table or a picture closes it and
         // takes a frame of its own, because the reader reads those from the
         // frame's descendants rather than from the text box.
-        for node in &slide.body {
-            if takes_own_frame(node) {
+        for nodes in lists_together(&slide.body) {
+            if takes_own_frame(nodes[0]) {
                 self.close_text_box();
-                self.block_frame(node);
+                self.block_frame(nodes[0]);
             } else {
-                self.text_node(node);
+                self.text_nodes(nodes);
             }
         }
         self.close_text_box();
@@ -440,6 +443,45 @@ impl Writer {
         }
     }
 
+    /// One node, or the consecutive items of a list.
+    fn text_nodes(&mut self, nodes: &[&Node]) {
+        if !matches!(nodes[0], Node::ListItem { .. }) {
+            self.text_node(nodes[0]);
+            return;
+        }
+        let nodes = nodes.iter().copied();
+        let items = items(nodes, &self.formulas, &mut self.warnings);
+        let mut depth = 0;
+        // LibreOffice counts on from the list before on the same slide,
+        // unless the first item says its number.
+        let mut start = String::new();
+        for step in list::steps(&items) {
+            match step {
+                Step::OpenList(style) => {
+                    let level = style.levels[depth];
+                    if level.ordered {
+                        start = format!(" text:start-value=\"{}\"", level.start);
+                    }
+                    let name = list::named(&mut self.lists, style);
+                    self.body
+                        .push_str(&format!("<text:list text:style-name=\"{name}\">"));
+                    depth += 1;
+                }
+                Step::Item(item) => {
+                    let start = mem::take(&mut start);
+                    self.body.push_str(&format!("<text:list-item{start}>"));
+                    let indent = layout::LIST_INDENT * depth as f64;
+                    self.paragraph_as(Style::Text, indent, &item.runs);
+                }
+                Step::CloseItem => self.body.push_str("</text:list-item>"),
+                Step::CloseList => {
+                    self.body.push_str("</text:list>\n");
+                    depth -= 1;
+                }
+            }
+        }
+    }
+
     /// The nodes a slide's text box can hold. The variants the
     /// caller handles never reach here.
     fn text_node(&mut self, node: &Node) {
@@ -470,17 +512,6 @@ impl Writer {
                 let mut runs = vec![inline::plain(mark)];
                 runs.extend(self.formulas.markdown(text));
                 self.paragraph(&runs);
-            }
-            // A list on a slide is a list: the reader's `add_odf_list` reads
-            // `text:list` back. Depth nests, and the marker style is the
-            // stock one, so an ordered list returns unordered. §6.
-            Node::ListItem { text, dclx, .. } => {
-                let text = dclx.as_ref().map_or(text.as_str(), |d| d.text.as_str());
-                self.body
-                    .push_str("<text:list text:style-name=\"Bullets\"><text:list-item>");
-                let runs = self.formulas.markdown(text);
-                self.paragraph_as(Style::Text, layout::LIST_INDENT, &runs);
-                self.body.push_str("</text:list-item></text:list>\n");
             }
             Node::Code { text, pretty, .. } => {
                 let code = pretty.as_deref().unwrap_or(text);
@@ -585,11 +616,12 @@ impl Writer {
                     Some(blocks) => {
                         let mut flat = Vec::new();
                         self.flatten(blocks, &mut flat);
-                        for block in &flat {
-                            if takes_own_frame(block) {
-                                self.flattened(block);
+                        let flat: Vec<&Node> = flat.iter().map(Cow::as_ref).collect();
+                        for nodes in lists_together(&flat) {
+                            if takes_own_frame(nodes[0]) {
+                                self.flattened(nodes[0]);
                             } else {
-                                self.text_node(block);
+                                self.text_nodes(nodes);
                             }
                         }
                     }
@@ -687,17 +719,20 @@ impl Writer {
     }
 
     fn content(&self) -> String {
+        let styles = self.lists.iter().enumerate();
+        let lists: String = styles
+            .map(|(i, style)| list::style_xml(style, &list::style_name(i), list_position))
+            .collect();
         format!(
             r##"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3">
 <office:automatic-styles>
 <style:style style:name="Frame" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:auto-grow-height="true" draw:auto-grow-width="false" fo:wrap-option="wrap" draw:textarea-vertical-align="top" draw:textarea-horizontal-align="left" fo:padding-left="0cm" fo:padding-right="0cm" fo:padding-top="0cm" fo:padding-bottom="0cm"/></style:style>
-<text:list-style style:name="Bullets"><text:list-level-style-bullet text:level="1" text:bullet-char="•"><style:list-level-properties text:min-label-width="0.6cm"/><style:text-properties fo:font-family="'Liberation Sans'" fo:font-size="100%"/></text:list-level-style-bullet></text:list-style>
-{}</office:automatic-styles>
+{}{}</office:automatic-styles>
 <office:body><office:presentation>
 {}</office:presentation></office:body></office:document-content>
 "##,
-            self.styles, self.pages
+            self.styles, lists, self.pages
         )
     }
 }
@@ -726,6 +761,21 @@ fn split<'a>(nodes: &'a [Cow<'a, Node>]) -> Vec<Slide<'a>> {
         }
     }
     slides
+}
+
+/// The nodes one by one, except that consecutive list items are together.
+fn lists_together<'a, 'b>(nodes: &'a [&'b Node]) -> impl Iterator<Item = &'a [&'b Node]> {
+    let is_item = |node: &Node| matches!(node, Node::ListItem { .. });
+    nodes.chunk_by(move |a, b| is_item(a) && is_item(b))
+}
+
+/// Where a level's label and text are on a slide.
+fn list_position(depth: usize) -> String {
+    let width = layout::LIST_INDENT;
+    let before = width * (depth - 1) as f64;
+    format!(
+        "<style:list-level-properties text:space-before=\"{before:.2}cm\" text:min-label-width=\"{width}cm\"/><style:text-properties fo:font-family=\"'Liberation Sans'\" fo:font-size=\"100%\"/>"
+    )
 }
 
 /// Whether a node takes a frame of its own rather than going in the slide's

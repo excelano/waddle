@@ -424,7 +424,7 @@ document has one, and a document that is a deck has one per slide.
 | Heading, level 1, and a LabeledText with that level | the slide, and a `draw:frame` with `presentation:class="title"` holding its text |
 | Heading, level 2 and deeper | `text:h` in the slide's text box at one outline level shallower, the inverse of the reader |
 | Paragraph, InlineGroup, ScriptText, ListText, CheckboxItem, Code, Formula, Caption, LabeledText, TextDump | `text:p` in the slide's text box; a checkbox keeps its `[x]` marker as text, and code one paragraph per line |
-| ListItem | `text:list`, which `add_odf_list` reads back; the stock marker style means an ordered list returns unordered |
+| ListItem | nested `text:list` with a generated `text:list-style`, as in ODT |
 | Table, Chart with data, FieldRegion | `table:table` in a `draw:frame` of its own, the caption in a text box before it and a table's footnotes in one after it |
 | Picture, Chart without data | `draw:image` in a frame of its own, sized as in ODT, the caption before it; a node without bytes gets the gray PNG |
 | PageBreak | the slide boundary, and no element of its own; one with nothing written after it starts no slide |
@@ -496,8 +496,7 @@ A slide with no title of its own is given one by the reader, from the page's
 `draw:name`, so an untitled slide returns carrying a level 1 heading the
 document did not have. It is the one place a target adds content rather than
 losing it, and it is the reader's doing: `walk_presentation` names every page
-that has no visible title. A list on a slide returns unordered whatever it
-went in as, the marker style being the stock one, and a block nested in a
+that has no visible title. A block nested in a
 table cell returns as text rather than as the table it was; a picture there is
 dropped and reported. docling's Markdown has `<!-- image -->` where a cell has a
 picture. No text target writes it. A sheet does, since the cell would otherwise

@@ -97,9 +97,13 @@ fn number_in(marker: &str) -> Option<u64> {
 
 /// The items of a run of list-item nodes, off-layer and blank ones left out
 /// with a warning for the former.
-pub fn items(nodes: &[Node], formulas: &Formulas, warnings: &mut Vec<Warning>) -> Vec<Item> {
+pub fn items<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    formulas: &Formulas,
+    warnings: &mut Vec<Warning>,
+) -> Vec<Item> {
     let item = |node| item(node, formulas, warnings);
-    nodes.iter().filter_map(item).collect()
+    nodes.into_iter().filter_map(item).collect()
 }
 
 fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option<Item> {

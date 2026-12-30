@@ -24,7 +24,7 @@ use crate::report::{Output, Reason, Warning};
 use crate::xml;
 use crate::{Error, Target};
 
-mod list;
+pub(crate) mod list;
 
 const STYLES: &str = include_str!("styles.xml");
 
@@ -246,7 +246,11 @@ impl Writer {
             ));
         }
         for (i, style) in self.lists.iter().enumerate() {
-            out.push_str(&list::style_xml(style, &list::style_name(i)));
+            out.push_str(&list::style_xml(
+                style,
+                &list::style_name(i),
+                list::level_position,
+            ));
         }
         out
     }

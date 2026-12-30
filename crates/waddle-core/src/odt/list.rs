@@ -16,27 +16,32 @@
 use docling_core::Node;
 
 use super::Writer;
-use crate::list::{Count, Level, Style, items, seen_levels, style};
+use crate::list::{Count, Item, Level, Style, items, seen_levels, style};
 
 /// ODF's deepest list level.
 const LEVELS: usize = 10;
 
-pub(super) fn style_name(index: usize) -> String {
+pub(crate) fn style_name(index: usize) -> String {
     format!("L{}", index + 1)
 }
 
-/// The `text:list-style` for a style.
-pub(super) fn style_xml(style: &Style, name: &str) -> String {
+/// Where a level's label and text are.
+pub(super) fn level_position(depth: usize) -> String {
+    let indent = 0.5 * depth as f64;
+    format!(
+        "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment text:label-followed-by=\"listtab\" text:list-tab-stop-position=\"{indent:.2}in\" fo:text-indent=\"-0.25in\" fo:margin-left=\"{indent:.2}in\"/></style:list-level-properties>"
+    )
+}
+
+/// The `text:list-style` for a style, with the properties of each level.
+pub(crate) fn style_xml(style: &Style, name: &str, position: fn(usize) -> String) -> String {
     let mut out = format!("<text:list-style style:name=\"{name}\">\n");
     // How many numbered levels end at this one.
     let mut numbered = 0;
     for (i, level) in style.levels.iter().enumerate() {
         let depth = i + 1;
         numbered = if level.ordered { numbered + 1 } else { 0 };
-        let indent = 0.5 * depth as f64;
-        let properties = format!(
-            "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment text:label-followed-by=\"listtab\" text:list-tab-stop-position=\"{indent:.2}in\" fo:text-indent=\"-0.25in\" fo:margin-left=\"{indent:.2}in\"/></style:list-level-properties>"
-        );
+        let properties = position(depth);
         if level.ordered {
             let start = if level.start > 1 {
                 format!(" text:start-value=\"{}\"", level.start)
@@ -60,86 +65,89 @@ pub(super) fn style_xml(style: &Style, name: &str) -> String {
     out
 }
 
+/// The levels of an application's list as `text:list` elements.
+pub(crate) enum Step<'a> {
+    OpenList(Style),
+    /// An item with its text, left open for the lists nested in it.
+    Item(&'a Item),
+    CloseItem,
+    CloseList,
+}
+
 /// An open `text:list` element.
 struct Open {
     level: Level,
-    item_open: bool,
-    has_items: bool,
     count: Count,
+}
+
+/// The items nested. Every list has an item, open until the next one.
+pub(crate) fn steps(items: &[Item]) -> Vec<Step<'_>> {
+    let seen = seen_levels(items, LEVELS);
+    let mut stack: Vec<Open> = Vec::new();
+    let mut steps = Vec::new();
+    for item in items {
+        // A level deeper than one below the current one has no parent
+        // item to nest under, and the reader would flatten it anyway.
+        let depth = item.level.min(stack.len()).min(LEVELS - 1);
+        let restart = stack.get(depth).is_some_and(|list| {
+            item.first_in_list || list.level.ordered != item.ordered || list.count.broken_by(item)
+        });
+        let kept = if restart { depth } else { depth + 1 };
+        while stack.len() > kept {
+            stack.pop();
+            steps.extend([Step::CloseItem, Step::CloseList]);
+        }
+        if stack.len() == depth + 1 {
+            steps.push(Step::CloseItem);
+        } else {
+            let level = item.level_style();
+            let chain: Vec<Level> = stack.iter().map(|list| list.level).chain([level]).collect();
+            steps.push(Step::OpenList(style(&chain, &seen)));
+            stack.push(Open {
+                level,
+                count: Count::default(),
+            });
+        }
+        steps.push(Step::Item(item));
+        stack[depth].count.add(item);
+    }
+    for _ in stack {
+        steps.extend([Step::CloseItem, Step::CloseList]);
+    }
+    steps
 }
 
 impl Writer {
     /// A run of consecutive list items.
     pub(super) fn list(&mut self, nodes: &[Node]) {
         let items = items(nodes, &self.formulas, &mut self.warnings);
-        let seen = seen_levels(&items, LEVELS);
-        let mut stack: Vec<Open> = Vec::new();
-        for item in &items {
-            // A level deeper than one below the current one has no parent
-            // item to nest under, and the reader would flatten it anyway.
-            let depth = item.level.min(stack.len()).min(LEVELS - 1);
-            while stack.len() > depth + 1 {
-                self.close_list(&mut stack);
-            }
-            if stack.len() == depth + 1 {
-                let top = stack.last_mut().expect("a list is open");
-                let restart = (item.first_in_list && top.has_items)
-                    || top.level.ordered != item.ordered
-                    || top.count.broken_by(item);
-                if restart {
-                    self.close_list(&mut stack);
-                } else if top.item_open {
-                    self.body.push_str("</text:list-item>\n");
-                    top.item_open = false;
+        for step in steps(&items) {
+            match step {
+                Step::OpenList(style) => {
+                    let name = named(&mut self.lists, style);
+                    self.body
+                        .push_str(&format!("<text:list text:style-name=\"{name}\">\n"));
                 }
+                Step::Item(item) => {
+                    self.body
+                        .push_str("<text:list-item><text:p text:style-name=\"List_20_Paragraph\">");
+                    self.runs(&item.runs);
+                    self.body.push_str("</text:p>\n");
+                }
+                Step::CloseItem => self.body.push_str("</text:list-item>\n"),
+                Step::CloseList => self.body.push_str("</text:list>\n"),
             }
-            if stack.len() == depth {
-                let level = item.level_style();
-                let mut chain: Vec<Level> = stack.iter().map(|o| o.level).collect();
-                chain.push(level);
-                let name = self.list_style(style(&chain, &seen));
-                self.body
-                    .push_str(&format!("<text:list text:style-name=\"{name}\">\n"));
-                stack.push(Open {
-                    level,
-                    item_open: false,
-                    has_items: false,
-                    count: Count::default(),
-                });
-            }
-            self.body
-                .push_str("<text:list-item><text:p text:style-name=\"List_20_Paragraph\">");
-            self.runs(&item.runs);
-            self.body.push_str("</text:p>\n");
-            let top = stack.last_mut().expect("a list is open");
-            top.item_open = true;
-            top.has_items = true;
-            top.count.add(item);
-        }
-        while !stack.is_empty() {
-            self.close_list(&mut stack);
         }
     }
+}
 
-    fn close_list(&mut self, stack: &mut Vec<Open>) {
-        if let Some(open) = stack.pop() {
-            if open.item_open {
-                self.body.push_str("</text:list-item>\n");
-            }
-            self.body.push_str("</text:list>\n");
-        }
-    }
-
-    fn list_style(&mut self, style: Style) -> String {
-        let index = match self.lists.iter().position(|s| *s == style) {
-            Some(i) => i,
-            None => {
-                self.lists.push(style);
-                self.lists.len() - 1
-            }
-        };
-        style_name(index)
-    }
+/// The name of a style, added to `styles` when it is new.
+pub(crate) fn named(styles: &mut Vec<Style>, style: Style) -> String {
+    let index = styles.iter().position(|s| *s == style).unwrap_or_else(|| {
+        styles.push(style);
+        styles.len() - 1
+    });
+    style_name(index)
 }
 
 #[cfg(test)]
@@ -210,7 +218,7 @@ mod tests {
                 start: 3
             }
         );
-        assert!(style_xml(&styles[0], "L1").contains("text:start-value=\"3\""));
+        assert!(style_xml(&styles[0], "L1", level_position).contains("text:start-value=\"3\""));
         assert!(!styles[1].levels[0].ordered);
         assert_eq!(
             styles[2].levels[0],

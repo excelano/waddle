@@ -24,8 +24,8 @@ pub(super) const CELL_EDGE: f64 = 0.13;
 pub(super) const PARAGRAPH_GAP: f64 = 0.3;
 /// A heading's size against the text's.
 pub(super) const HEADING_SCALE: f64 = 1.2;
-/// A list item's indent, in ems of the text.
-pub(super) const LIST_INDENT: f64 = 1.5;
+/// How much further in each level of a list is.
+pub(super) const LIST_INDENT: f64 = 0.9;
 
 /// The text sizes tried, in points.
 const SIZES: [f64; 6] = [18.0, 16.0, 14.0, 12.0, 11.0, 10.0];
@@ -51,7 +51,6 @@ pub(super) struct Line {
     pub bold: bool,
     /// Its size against the slide's text size.
     pub scale: f64,
-    /// Its indent, in ems of the slide's text size.
     pub indent: f64,
 }
 
@@ -63,7 +62,7 @@ impl Line {
 
     fn height(&self, size: f64, width: f64) -> f64 {
         let em = size * CM_PER_POINT;
-        let room = (width - self.indent * em) / (em * self.scale);
+        let room = (width - self.indent) / (em * self.scale);
         let line = if self.text.chars().any(is_wide) {
             WIDE_LINE_HEIGHT
         } else {

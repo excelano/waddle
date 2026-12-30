@@ -102,7 +102,7 @@ table gets one empty sheet, because Excel refuses a workbook with none.
 ODP: a level 1 heading starts a slide and becomes its title, a page break starts a slide
 with no title, and a document with neither is one slide. Deeper headings, text, lists,
 tables and pictures go on the slide in order, one under another, and a full slide gets
-smaller text, down to 10 pt; an ordered list comes back unordered, and a
+smaller text, down to 10 pt; a
 block nested in a table cell is written as its text.
 
 ## The library

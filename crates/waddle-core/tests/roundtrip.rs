@@ -1919,3 +1919,47 @@ fn a_formula_in_an_item_or_a_cell_has_no_dollar_signs() {
         assert!(text.contains("| $7"), "{target:?}: {text}");
     }
 }
+
+#[test]
+fn odp_lists_keep_their_numbers_and_their_nesting() {
+    let item = |ordered, number, first_in_list, level, text: &str| Node::ListItem {
+        ordered,
+        number,
+        first_in_list,
+        text: text.into(),
+        level,
+        marker: None,
+        location: None,
+        dclx: None,
+        split: None,
+        href: None,
+        layer: None,
+    };
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "Lists");
+    for node in [
+        item(true, 3, true, 0, "three"),
+        item(true, 4, false, 0, "four"),
+        item(false, 1, true, 1, "under four"),
+        item(true, 1, true, 0, "one"),
+    ] {
+        doc.push(node);
+    }
+    doc.add_paragraph("Between.");
+    doc.push(item(true, 1, true, 0, "one again"));
+    let (back, out) = trip(Target::Odp, &doc);
+    assert_fixed_point_for(Target::Odp, &back);
+    let markdown = back.export_to_markdown();
+    for line in [
+        "3. three",
+        "4. four",
+        "- under four",
+        "1. one",
+        "1. one again",
+    ] {
+        assert!(markdown.contains(line), "{line}: {markdown}");
+    }
+    // LibreOffice counts on from the list before unless the item says so.
+    let xml = package_part(&out.bytes, "content.xml");
+    assert_eq!(xml.matches("text:start-value=\"1\"><text:p").count(), 2);
+}
