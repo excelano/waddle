@@ -82,7 +82,7 @@ struct Open {
 impl Writer {
     /// A run of consecutive list items.
     pub(super) fn list(&mut self, nodes: &[Node]) {
-        let items = items(nodes, &mut self.warnings);
+        let items = items(nodes, &self.formulas, &mut self.warnings);
         let mut open: [Option<Open>; LEVELS] = Default::default();
         for (i, item) in items.iter().enumerate() {
             let ilvl = item.level.min(LEVELS - 1);

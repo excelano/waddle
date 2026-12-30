@@ -12,8 +12,8 @@
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::inline::{
-    self, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent, outside_links,
-    plain,
+    self, Formulas, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent,
+    outside_links, plain,
 };
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
@@ -53,6 +53,7 @@ const MAX_OUTLINE: u8 = 10;
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer {
         margin: Margin::of(doc),
+        formulas: Formulas::of(doc),
         ..Writer::default()
     };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
@@ -180,6 +181,7 @@ pub(super) struct Writer {
     bookmarks: Vec<String>,
     bookmark_names: std::collections::HashSet<String>,
     margin: Margin,
+    formulas: Formulas,
     warnings: Vec<Warning>,
 }
 
@@ -309,10 +311,10 @@ impl Writer {
     fn node(&mut self, node: &Node) {
         match node {
             Node::Heading { level, text } => {
-                self.heading(*level, &collapse_spaces(inline::from_markdown(text)))
+                self.heading(*level, &collapse_spaces(self.formulas.markdown(text)))
             }
             Node::Paragraph { text } | Node::ListText { text, .. } => {
-                self.paragraph("Text_20_body", &inline::from_markdown(text))
+                self.paragraph("Text_20_body", &self.formulas.markdown(text))
             }
             Node::InlineGroup { runs, md_text, .. } => {
                 self.paragraph("Text_20_body", &inline::from_group(md_text, runs))
@@ -325,7 +327,7 @@ impl Writer {
                     text: if *checked { "☑ " } else { "☐ " }.to_string(),
                     ..Run::default()
                 }];
-                runs.extend(inline::from_markdown(text));
+                runs.extend(self.formulas.markdown(text));
                 self.paragraph("Text_20_body", &runs);
             }
             // A single item outside a run of them, such as one under a wrapper.
@@ -465,7 +467,7 @@ impl Writer {
     /// docling's Markdown renders them in.
     fn table(&mut self, table: &Table, caption: Option<&str>) {
         if let Some(caption) = caption {
-            self.paragraph("Caption", &inline::from_markdown(caption));
+            self.paragraph("Caption", &self.formulas.markdown(caption));
         }
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         if columns == 0 {
@@ -518,7 +520,8 @@ impl Writer {
                 // A typed cell reads back flat; an untyped one keeps its runs
                 // and links, which the reader calls rich. Formatting is only
                 // worth keeping where there is some.
-                let runs = blocks.map_or_else(|| inline::from_markdown(&cell.text), |_| Vec::new());
+                let runs =
+                    blocks.map_or_else(|| self.formulas.markdown(&cell.text), |_| Vec::new());
                 let plain_cell = blocks.is_none()
                     && runs
                         .iter()
@@ -551,7 +554,7 @@ impl Writer {
         }
         self.body.push_str("</table:table>\n");
         for note in &table.footnotes {
-            self.paragraph("Text_20_body", &inline::from_markdown(note));
+            self.paragraph("Text_20_body", &self.formulas.markdown(note));
         }
     }
 

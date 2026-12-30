@@ -13,7 +13,7 @@
 
 use docling_core::Node;
 
-use crate::inline::{self, Run, collapse_spaces, is_blank};
+use crate::inline::{self, Formulas, Run, collapse_spaces, is_blank};
 use crate::report::{Reason, Warning};
 
 /// One level of a list style: numbered or bullet, and where numbering
@@ -97,11 +97,12 @@ fn number_in(marker: &str) -> Option<u64> {
 
 /// The items of a run of list-item nodes, off-layer and blank ones left out
 /// with a warning for the former.
-pub fn items(nodes: &[Node], warnings: &mut Vec<Warning>) -> Vec<Item> {
-    nodes.iter().filter_map(|n| item(n, warnings)).collect()
+pub fn items(nodes: &[Node], formulas: &Formulas, warnings: &mut Vec<Warning>) -> Vec<Item> {
+    let item = |node| item(node, formulas, warnings);
+    nodes.iter().filter_map(item).collect()
 }
 
-fn item(node: &Node, warnings: &mut Vec<Warning>) -> Option<Item> {
+fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option<Item> {
     let Node::ListItem {
         ordered: flat_ordered,
         number,
@@ -129,8 +130,8 @@ fn item(node: &Node, warnings: &mut Vec<Warning>) -> Option<Item> {
     // text carries a marker prefix or formatting Markdown cannot.
     let (ordered, mut runs) = match dclx {
         Some(d) if !d.runs.is_empty() => (d.ordered, inline::from_group(&d.text, &d.runs)),
-        Some(d) => (d.ordered, inline::from_markdown(&d.text)),
-        None => (*flat_ordered, inline::from_markdown(text)),
+        Some(d) => (d.ordered, formulas.markdown(&d.text)),
+        None => (*flat_ordered, formulas.markdown(text)),
     };
     // The item's own target applies when its text carries no link of its
     // own; the HTML reader sets both, and the text's markup wins.

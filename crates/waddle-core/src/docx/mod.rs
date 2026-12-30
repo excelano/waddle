@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use crate::Error;
 use crate::inline::{
-    self, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent,
+    self, Formulas, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent,
     outside_links, plain,
 };
 use crate::list::Style as ListStyle;
@@ -63,6 +63,7 @@ const EMU_PER_INCH: f64 = 914_400.0;
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     let mut writer = Writer {
         margin: Margin::of(doc),
+        formulas: Formulas::of(doc),
         ..Writer::default()
     };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
@@ -188,6 +189,7 @@ pub(super) struct Writer {
     /// Bookmarks written, for each one's `w:id`.
     bookmarks_written: usize,
     margin: Margin,
+    formulas: Formulas,
     /// The comments written, each one's `w:id` its place here, which is its
     /// number in [`Marks`].
     comments: Vec<Comment>,
@@ -387,12 +389,12 @@ impl Writer {
     fn node(&mut self, node: &Node) {
         match node {
             Node::Heading { level, text } => {
-                self.heading(*level, &collapse_spaces(inline::from_markdown(text)))
+                self.heading(*level, &collapse_spaces(self.formulas.markdown(text)))
             }
             // The reader returns a blank paragraph as an empty text node, so
             // one is written for one; it is how Word keeps a blank line.
             Node::Paragraph { text } | Node::ListText { text, .. } => {
-                self.paragraph(None, &inline::from_markdown(text), true)
+                self.paragraph(None, &self.formulas.markdown(text), true)
             }
             Node::InlineGroup { runs, md_text, .. } => {
                 self.paragraph(None, &inline::from_group(md_text, runs), true)
@@ -572,7 +574,7 @@ impl Writer {
             "<w:p><w:sdt><w:sdtPr><w14:checkbox><w14:checked w14:val=\"{state}\"/><w14:checkedState w14:val=\"2612\" w14:font=\"MS Gothic\"/><w14:uncheckedState w14:val=\"2610\" w14:font=\"MS Gothic\"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:rPr><w:rFonts w:ascii=\"MS Gothic\" w:hAnsi=\"MS Gothic\" w:eastAsia=\"MS Gothic\"/></w:rPr><w:t>{glyph}</w:t></w:r></w:sdtContent></w:sdt>"
         ));
         let mut runs = vec![plain(" ")];
-        runs.extend(inline::from_markdown(text));
+        runs.extend(self.formulas.markdown(text));
         self.runs(&runs);
         self.body.push_str("</w:p>\n");
     }
@@ -581,7 +583,7 @@ impl Writer {
     /// docling's Markdown renders them in.
     fn table(&mut self, table: &Table, caption: Option<&str>) {
         if let Some(caption) = caption {
-            self.paragraph(Some("Caption"), &inline::from_markdown(caption), false);
+            self.paragraph(Some("Caption"), &self.formulas.markdown(caption), false);
         }
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         if columns == 0 {
@@ -680,7 +682,7 @@ impl Writer {
                         } else {
                             "TableText"
                         };
-                        let runs = inline::from_markdown(&cell.text);
+                        let runs = self.formulas.markdown(&cell.text);
                         if is_blank(&runs) {
                             self.body.push_str("<w:p/>");
                         } else {
@@ -695,7 +697,7 @@ impl Writer {
         }
         self.body.push_str("</w:tbl>\n");
         for note in &table.footnotes {
-            self.paragraph(None, &inline::from_markdown(note), false);
+            self.paragraph(None, &self.formulas.markdown(note), false);
         }
     }
 

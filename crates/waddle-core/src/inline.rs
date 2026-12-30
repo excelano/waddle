@@ -18,8 +18,10 @@
 //! Built with AI assistance (Claude, Anthropic)
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
-use docling_core::{InlineRun, Script, ScriptRun};
+use docling_core::tree::TreeKind;
+use docling_core::{DoclingDocument, InlineRun, Script, ScriptRun};
 
 /// One run of text with one formatting.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -62,8 +64,8 @@ pub fn plain(text: &str) -> Run {
     }
 }
 
-/// Whether the runs hold no visible text.
-pub fn heading_identifier(runs: &[Run], taken: &mut std::collections::HashSet<String>) -> String {
+/// The Pandoc identifier of a heading, numbered when another heading has it.
+pub fn heading_identifier(runs: &[Run], taken: &mut HashSet<String>) -> String {
     let text: String = runs.iter().map(|r| r.text.as_str()).collect();
     let base = docling_core::pandoc::auto_identifier(&text);
     let mut id = base.clone();
@@ -76,6 +78,7 @@ pub fn heading_identifier(runs: &[Run], taken: &mut std::collections::HashSet<St
     id
 }
 
+/// Whether the runs hold no visible text.
 pub fn is_blank(runs: &[Run]) -> bool {
     runs.iter().all(|r| r.text.trim().is_empty())
 }
@@ -216,6 +219,66 @@ pub fn from_markdown(text: &str) -> Vec<Run> {
     let mut out = Vec::new();
     scan(&chars, &Run::default(), &mut out);
     out
+}
+
+/// The LaTeX of every formula in the document's text. A list item, a heading
+/// and a table cell have theirs as `$...$` in their Markdown, where only the
+/// item tree tells a formula from a price.
+#[derive(Default)]
+pub struct Formulas(HashSet<String>);
+
+impl Formulas {
+    pub fn of(doc: &DoclingDocument) -> Formulas {
+        let tree = doc.item_tree();
+        let items = tree.iter().flat_map(|tree| &tree.items);
+        let latex = items.filter_map(|item| match &item.kind {
+            TreeKind::Text { label, text, .. } if label == "formula" => {
+                Some(text.trim().to_string())
+            }
+            _ => None,
+        });
+        Formulas(latex.filter(|latex| !latex.is_empty()).collect())
+    }
+
+    /// The runs of a text in docling's Markdown dialect, its formulas without
+    /// their dollar signs and not read as Markdown.
+    pub fn markdown(&self, text: &str) -> Vec<Run> {
+        let mut aside = String::new();
+        let mut formulas = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            let (before, from) = rest.split_at(at);
+            aside.push_str(before);
+            let formula = ["$$", "$"].into_iter().find_map(|delimiter| {
+                let (latex, after) = from.strip_prefix(delimiter)?.split_once(delimiter)?;
+                self.0.contains(latex.trim()).then_some((latex, after))
+            });
+            if let Some((latex, after)) = formula {
+                aside.push(VERBATIM);
+                formulas.push(latex.trim());
+                rest = after;
+            } else {
+                aside.push('$');
+                rest = &from[1..];
+            }
+        }
+        if formulas.is_empty() {
+            return from_markdown(text);
+        }
+        aside.push_str(rest);
+        let mut formulas = formulas.into_iter();
+        let mut runs = from_markdown(&aside);
+        for run in &mut runs {
+            let mut parts = run.text.split(VERBATIM);
+            let mut text = parts.next().unwrap_or_default().to_string();
+            for part in parts {
+                text.push_str(formulas.next().unwrap_or_default());
+                text.push_str(part);
+            }
+            run.text = text;
+        }
+        runs
+    }
 }
 
 /// Scan `chars` under the formatting `style`, appending runs to `out`.

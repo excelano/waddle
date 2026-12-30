@@ -28,7 +28,7 @@ use std::mem;
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::Error;
-use crate::inline::{self, Run};
+use crate::inline::{self, Formulas, Run};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::track_lead;
 use crate::package::{self, Part};
@@ -41,7 +41,10 @@ const STYLES: &str = include_str!("styles.xml");
 
 /// Write `doc` as an ODP package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
-    let mut writer = Writer::default();
+    let mut writer = Writer {
+        formulas: Formulas::of(doc),
+        ..Writer::default()
+    };
     writer.document(doc.nodes());
     let content = writer.content();
     let manifest = writer.manifest();
@@ -118,6 +121,7 @@ struct Writer {
     columns: usize,
     warnings: Vec<Warning>,
     pictures: Vec<Picture>,
+    formulas: Formulas,
 }
 
 /// One slide: the heading that opened it, and the nodes that followed.
@@ -218,7 +222,7 @@ impl Writer {
     fn slide(&mut self, number: usize, slide: &Slide<'_>) {
         self.slide = number;
         if let Some(title) = slide.title {
-            self.paragraph_as(Style::Title, 0.0, &inline::from_markdown(title));
+            self.paragraph_as(Style::Title, 0.0, &self.formulas.markdown(title));
         }
         let title_xml = mem::take(&mut self.body);
         let title_lines = mem::take(&mut self.lines);
@@ -327,10 +331,10 @@ impl Writer {
                 self.caption_frame_text(table.caption.as_deref());
                 for row in &table.rows {
                     let line = row.join(" ");
-                    self.paragraph(&inline::from_markdown(&line));
+                    self.paragraph(&self.formulas.markdown(&line));
                 }
                 for note in &table.footnotes {
-                    self.paragraph(&inline::from_markdown(note));
+                    self.paragraph(&self.formulas.markdown(note));
                 }
             }
             Node::Picture { caption, .. } => {
@@ -344,7 +348,7 @@ impl Writer {
                         item.key.clone().unwrap_or_default(),
                         item.value.clone().unwrap_or_default()
                     );
-                    self.paragraph(&inline::from_markdown(&line));
+                    self.paragraph(&self.formulas.markdown(&line));
                 }
             }
             _ => {}
@@ -355,7 +359,7 @@ impl Writer {
     /// own is not available: inside a table cell.
     fn caption_frame_text(&mut self, caption: Option<&str>) {
         if let Some(caption) = caption {
-            self.paragraph(&inline::from_markdown(caption));
+            self.paragraph(&self.formulas.markdown(caption));
         }
     }
 
@@ -376,7 +380,10 @@ impl Writer {
     /// A table's footnotes in a text box of their own, after its frame,
     /// which is where docling's Markdown puts them.
     fn footnote_frame(&mut self, footnotes: &[String]) {
-        let runs: Vec<Vec<Run>> = footnotes.iter().map(|n| inline::from_markdown(n)).collect();
+        let runs: Vec<Vec<Run>> = footnotes
+            .iter()
+            .map(|n| self.formulas.markdown(n))
+            .collect();
         if runs.iter().all(|r| inline::is_blank(r)) {
             return;
         }
@@ -446,13 +453,13 @@ impl Writer {
                     "<text:h text:style-name=\"{}\" text:outline-level=\"{outline}\">",
                     self.style_name(Style::Heading)
                 ));
-                let runs = inline::from_markdown(text);
+                let runs = self.formulas.markdown(text);
                 self.runs(&runs);
                 self.body.push_str("</text:h>\n");
                 self.measure(Style::Heading, 0.0, &runs);
             }
             Node::Paragraph { text } | Node::ListText { text, .. } => {
-                self.paragraph(&inline::from_markdown(text))
+                self.paragraph(&self.formulas.markdown(text))
             }
             Node::InlineGroup { runs, md_text, .. } => {
                 self.paragraph(&inline::from_group(md_text, runs))
@@ -461,7 +468,7 @@ impl Writer {
             Node::CheckboxItem { checked, text } => {
                 let mark = if *checked { "[x] " } else { "[ ] " };
                 let mut runs = vec![inline::plain(mark)];
-                runs.extend(inline::from_markdown(text));
+                runs.extend(self.formulas.markdown(text));
                 self.paragraph(&runs);
             }
             // A list on a slide is a list: the reader's `add_odf_list` reads
@@ -471,7 +478,7 @@ impl Writer {
                 let text = dclx.as_ref().map_or(text.as_str(), |d| d.text.as_str());
                 self.body
                     .push_str("<text:list text:style-name=\"Bullets\"><text:list-item>");
-                let runs = inline::from_markdown(text);
+                let runs = self.formulas.markdown(text);
                 self.paragraph_as(Style::Text, layout::LIST_INDENT, &runs);
                 self.body.push_str("</text:list-item></text:list>\n");
             }
@@ -491,7 +498,7 @@ impl Writer {
             }
             Node::TextDump(text) => {
                 for block in text.split("\n\n") {
-                    self.paragraph(&inline::from_markdown(block));
+                    self.paragraph(&self.formulas.markdown(block));
                 }
             }
             // A page break is the slide boundary itself and never reaches a
@@ -588,7 +595,7 @@ impl Writer {
                     }
                     None => {
                         let text = row.get(c).map_or("", String::as_str);
-                        self.paragraph_as(text_style, 0.0, &inline::from_markdown(text));
+                        self.paragraph_as(text_style, 0.0, &self.formulas.markdown(text));
                     }
                 }
                 let lines = mem::take(&mut self.lines);

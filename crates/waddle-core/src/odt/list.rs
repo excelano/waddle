@@ -71,7 +71,7 @@ struct Open {
 impl Writer {
     /// A run of consecutive list items.
     pub(super) fn list(&mut self, nodes: &[Node]) {
-        let items = items(nodes, &mut self.warnings);
+        let items = items(nodes, &self.formulas, &mut self.warnings);
         let seen = seen_levels(&items, LEVELS);
         let mut stack: Vec<Open> = Vec::new();
         for item in &items {

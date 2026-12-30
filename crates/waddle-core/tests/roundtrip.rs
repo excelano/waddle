@@ -1886,3 +1886,27 @@ fn a_bookmark_has_a_name_word_keeps() {
     );
     assert!(xml.contains("w:name=\"short\""));
 }
+
+/// A paragraph has its formulas as runs; a list item and a table cell have
+/// them as `$...$`, which a price can look like too.
+#[test]
+fn a_formula_in_an_item_or_a_cell_has_no_dollar_signs() {
+    let source = SourceDocument::from_bytes(
+        "t.md",
+        InputFormat::Md,
+        b"- area $A_i = b*c*d$ here\n- from $5 to $6 each\n\n| a | b |\n|---|---|\n| $A_i = b*c*d$ | $7 |\n"
+            .to_vec(),
+    );
+    let doc = DocumentConverter::new()
+        .convert(source)
+        .expect("docling reads Markdown")
+        .document;
+    for target in [Target::Odt, Target::Docx, Target::Odp] {
+        let (back, _) = trip(target, &doc);
+        let text = back.export_to_markdown().replace('\\', "");
+        assert!(text.contains("area A_i = b*c*d here"), "{target:?}: {text}");
+        assert!(text.contains("from $5 to $6 each"), "{target:?}: {text}");
+        assert!(text.contains("| A_i = b*c*d"), "{target:?}: {text}");
+        assert!(text.contains("| $7"), "{target:?}: {text}");
+    }
+}
