@@ -1853,3 +1853,36 @@ fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
         assert!(!markdown.contains("image"), "{target:?}: {markdown}");
     }
 }
+
+/// Word cuts a bookmark's name to 40 characters when it opens a document, and
+/// a link to the whole name then goes nowhere.
+#[test]
+fn a_bookmark_has_a_name_word_keeps() {
+    let long = "A heading with a good many more words in it than forty characters";
+    let id = docling_core::pandoc::auto_identifier(long);
+    let mut doc = DoclingDocument::new("t");
+    doc.add_paragraph(format!("[one](#{id}) and [two](#{id}-1)"));
+    doc.add_heading(2, long);
+    doc.add_heading(2, long);
+    doc.add_heading(2, "Short");
+    let (back, out) = docx_trip(&doc);
+    assert_fixed_point_for(Target::Docx, &back);
+    let xml = package_part(&out.bytes, "word/document.xml");
+    let all = |attribute: &str| -> Vec<String> {
+        xml.split(attribute)
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string())
+            .collect()
+    };
+    let names = all("<w:bookmarkStart w:id=\"0\" w:name=\"")
+        .into_iter()
+        .chain(all("<w:bookmarkStart w:id=\"1\" w:name=\""))
+        .collect::<Vec<_>>();
+    assert_eq!(all("w:anchor=\""), names);
+    assert_ne!(names[0], names[1]);
+    assert!(
+        names.iter().all(|name| name.chars().count() <= 40),
+        "{names:?}"
+    );
+    assert!(xml.contains("w:name=\"short\""));
+}

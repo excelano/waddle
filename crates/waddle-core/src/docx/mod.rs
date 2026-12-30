@@ -11,11 +11,12 @@
 //! Built with AI assistance (Claude, Anthropic)
 
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureDescription, PictureImage, Table};
+use std::borrow::Cow;
 
 use crate::Error;
 use crate::inline::{
-    self, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent, outside_links,
-    plain,
+    self, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent,
+    outside_links, plain,
 };
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
@@ -776,7 +777,7 @@ impl Writer {
             self.bookmarks_written += 1;
             self.body.push_str(&format!(
                 "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/><w:bookmarkEnd w:id=\"{id}\"/>",
-                xml::attr(&name)
+                xml::attr(&bookmark_name(&name))
             ));
         }
         let comments = self.margin.comments_on(runs);
@@ -812,9 +813,10 @@ impl Writer {
                     // reader resolves `w:anchor` and drops a relationship
                     // whose target starts with `#`.
                     match href.strip_prefix('#').filter(|id| !id.is_empty()) {
-                        Some(id) => self
-                            .body
-                            .push_str(&format!("<w:hyperlink w:anchor=\"{}\">", xml::attr(id))),
+                        Some(id) => self.body.push_str(&format!(
+                            "<w:hyperlink w:anchor=\"{}\">",
+                            xml::attr(&bookmark_name(id))
+                        )),
                         None => {
                             let rid = self.hyperlink(href);
                             self.body.push_str(&format!("<w:hyperlink r:id=\"{rid}\">"));
@@ -912,6 +914,30 @@ fn fallback_png(_: &str, _: &[u8], _: (f64, f64)) -> Option<Vec<u8>> {
 }
 
 /// The id of the n-th relationship beyond the two fixed ones.
+/// The longest bookmark name Word keeps; it cuts a longer one when it opens
+/// the document, and the links to it break.
+const MAX_BOOKMARK: usize = 40;
+
+/// A bookmark's name for an identifier: the identifier itself, or its start
+/// and a hash of all of it when it is too long.
+fn bookmark_name(id: &str) -> Cow<'_, str> {
+    if id.encode_utf16().count() <= MAX_BOOKMARK {
+        return Cow::Borrowed(id);
+    }
+    // FNV-1a: the name must be the same in every run and every build.
+    let hash = id.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    let suffix = format!("-{hash:08x}");
+    let mut room = MAX_BOOKMARK - suffix.len();
+    let start = id.chars().take_while(|c| {
+        let fits = c.len_utf16() <= room;
+        room = room.saturating_sub(c.len_utf16());
+        fits
+    });
+    Cow::Owned(start.chain(suffix.chars()).collect())
+}
+
 fn rel_id(index: usize) -> String {
     format!("rId{}", index + 3)
 }
