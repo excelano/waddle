@@ -727,13 +727,13 @@ mod tests {
 /// makes of the Markdown's whitespace there, so a line or paragraph break
 /// between runs stays one. A space between two links, or
 /// between a link and plain text, is linked only when both sides are. A
-/// formula is LaTeX on both sides, with `$` around it in the Markdown only, so
-/// it is not read as Markdown. If the two sides do not align, the runs are
-/// used as they are.
+/// formula, and code the Markdown has as written, are the same characters on
+/// both sides, delimiters aside, so neither is read as Markdown. If the two
+/// sides do not align, the runs are used as they are.
 pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     let structured = from_inline_runs(runs);
-    let (md_text, formulas) = set_formulas_aside(md_text, runs);
-    let mut formulas = formulas.into_iter();
+    let (md_text, verbatim) = set_verbatim_aside(md_text, runs);
+    let mut verbatim = verbatim.into_iter();
     let scanned = from_markdown(&md_text);
     // Each non-whitespace character of the Markdown: its link, and the
     // whitespace that follows it.
@@ -745,9 +745,9 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
                     last.2.push(c);
                 }
             } else {
-                let formula = (c == FORMULA).then(|| formulas.next()).flatten();
+                let set_aside = (c == VERBATIM).then(|| verbatim.next()).flatten();
                 let mut own = [0; 4];
-                let text = formula.unwrap_or_else(|| c.encode_utf8(&mut own));
+                let text = set_aside.unwrap_or_else(|| c.encode_utf8(&mut own));
                 marks.extend(
                     text.chars()
                         .filter(|c| !c.is_whitespace())
@@ -813,26 +813,28 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     out
 }
 
-/// Stands for a formula in the Markdown: a noncharacter, which no text has.
-const FORMULA: char = '\u{FFFF}';
+/// Stands for a verbatim run in the Markdown: a noncharacter, which no text
+/// has.
+const VERBATIM: char = '\u{FFFF}';
 
-/// The Markdown with [`FORMULA`] for each formula run it has as `$...$`, and
-/// the text of those runs.
-fn set_formulas_aside<'a>(md_text: &str, runs: &'a [InlineRun]) -> (String, Vec<&'a str>) {
+/// The Markdown with [`VERBATIM`] for each formula it has as `$...$` and each
+/// code run it has between backticks, and the text of those runs.
+fn set_verbatim_aside<'a>(md_text: &str, runs: &'a [InlineRun]) -> (String, Vec<&'a str>) {
     let mut out = String::new();
-    let mut formulas = Vec::new();
+    let mut verbatim = Vec::new();
     let mut rest = md_text;
-    for run in runs.iter().filter(|run| run.formula) {
-        let formula = run.text.trim();
-        if let Some((before, after)) = rest.split_once(&format!("${formula}$")) {
+    for run in runs.iter().filter(|run| run.formula || run.code) {
+        let text = run.text.trim();
+        let delimiter = if run.formula { '$' } else { '`' };
+        if let Some((before, after)) = rest.split_once(&format!("{delimiter}{text}{delimiter}")) {
             out.push_str(before);
-            out.push(FORMULA);
-            formulas.push(formula);
+            out.push(VERBATIM);
+            verbatim.push(text);
             rest = after;
         }
     }
     out.push_str(rest);
-    (out, formulas)
+    (out, verbatim)
 }
 
 /// What goes between two trimmed runs for the whitespace the Markdown has
@@ -857,6 +859,26 @@ fn push_piece(out: &mut Vec<Run>, run: &Run, piece: &mut String, href: Option<&s
 #[cfg(test)]
 mod group_tests {
     use super::*;
+
+    #[test]
+    fn code_and_formulas_are_not_read_as_markdown() {
+        let run = |text: &str, code, formula| InlineRun {
+            text: text.into(),
+            code,
+            formula,
+            ..Default::default()
+        };
+        let runs = [
+            run("If", false, false),
+            run("a &lt; *b*", true, false),
+            run("then", false, false),
+            run("x_{1}", false, true),
+            run(".", false, false),
+        ];
+        let merged = from_group("If `a &lt; *b*` then $x_{1}$.", &runs);
+        let text: String = merged.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(text, "If a &lt; *b* then x_{1}.");
+    }
 
     #[test]
     fn links_come_from_the_text_and_underline_from_the_runs() {
