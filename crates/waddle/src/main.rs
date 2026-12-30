@@ -168,13 +168,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         report.add(warning.to_string());
     }
     let input_path: Option<&Path> = (!from_stdin).then_some(input_arg.as_path());
-    let destination = output::destination(
-        input_path,
-        &input.name,
-        cli.output.as_deref(),
-        target.extension(),
-    )
-    .map_err(Failure::Usage)?;
+    let destination = output::destination(input_path, &input.name, cli.output.as_deref(), target)
+        .map_err(Failure::Usage)?;
     let destination = output::available(&destination);
 
     if cli.strict && !report.is_empty() {

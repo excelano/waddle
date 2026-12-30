@@ -5,21 +5,36 @@
 
 use std::path::{Path, PathBuf};
 
+use waddle_core::Target;
+
 /// The path to write, before the numbering rule: `-o` as a file, `-o` as
-/// an existing directory to write into, or beside the input.
+/// an existing directory to write into, or beside the input. A file named for
+/// another format waddle writes is refused, because nothing would open it.
 pub fn destination(
     input: Option<&Path>,
     name: &str,
     output: Option<&Path>,
-    extension: &str,
+    target: Target,
 ) -> Result<PathBuf, String> {
+    let extension = target.extension();
     let file_name = format!("{name}.{extension}");
     match (output, input) {
         (Some(out), _) if out.is_dir() => Ok(out.join(file_name)),
-        (Some(out), _) => Ok(out.to_path_buf()),
+        (Some(out), _) => match named_format(out) {
+            Some(named) if named != target => Err(format!(
+                "{} is named as {named}, and --to {target} writes another format",
+                out.display()
+            )),
+            _ => Ok(out.to_path_buf()),
+        },
         (None, Some(input)) => Ok(input.with_file_name(file_name)),
         (None, None) => Err("-o is required when reading standard input".to_string()),
     }
+}
+
+/// The format waddle writes that a file's extension names.
+fn named_format(path: &Path) -> Option<Target> {
+    path.extension()?.to_str()?.parse().ok()
 }
 
 /// The path itself when nothing is there, else the first of `name (1).ext`,
@@ -49,7 +64,13 @@ mod tests {
 
     #[test]
     fn beside_the_input_by_default() {
-        let dest = destination(Some(Path::new("/x/report.dclg")), "report", None, "odt").unwrap();
+        let dest = destination(
+            Some(Path::new("/x/report.dclg")),
+            "report",
+            None,
+            Target::Odt,
+        )
+        .unwrap();
         assert_eq!(dest, PathBuf::from("/x/report.odt"));
     }
 
@@ -59,7 +80,7 @@ mod tests {
             Some(Path::new("/x/a.dclg")),
             "a",
             Some(Path::new("/y/b.odt")),
-            "odt",
+            Target::Odt,
         )
         .unwrap();
         assert_eq!(dest, PathBuf::from("/y/b.odt"));
@@ -67,7 +88,7 @@ mod tests {
 
     #[test]
     fn standard_input_needs_a_destination() {
-        assert!(destination(None, "waddle", None, "odt").is_err());
+        assert!(destination(None, "waddle", None, Target::Odt).is_err());
     }
 
     #[test]

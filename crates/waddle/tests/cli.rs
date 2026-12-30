@@ -391,3 +391,35 @@ fn doclings_json_is_read() {
     let out = waddle(&[path.to_str().unwrap(), "--to", "odt"], None);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
+
+#[test]
+fn a_name_that_ends_in_another_format_is_exit_2_and_writes_nothing() {
+    let dir = scratch("suffix");
+    let path = write_dclg(&dir);
+    let run = |name: &str| {
+        let written = dir.join(name);
+        let args = [
+            path.to_str().unwrap(),
+            "--to",
+            "docx",
+            "-o",
+            written.to_str().unwrap(),
+        ];
+        (waddle(&args, None), written)
+    };
+    for name in ["report.odt", "report.XLSX"] {
+        let (out, written) = run(name);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+        assert!(
+            text(&out.stderr).contains("--to docx"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert!(!written.exists());
+    }
+    for name in ["report.docx", "report.DOCX", "report.v2", "report"] {
+        let (out, written) = run(name);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert!(written.exists());
+    }
+}
