@@ -11,23 +11,40 @@
 //! piece of body text in the source, with a space wherever it has one, is
 //! somewhere in the result, tables and
 //! pictures are as many as they were, and a second trip is a fixed point.
-//! `WADDLE_CORPUS_WRITER=1` also opens every package in headless Writer,
-//! which takes a second per document.
+//!
+//! A second test converts every package in LibreOffice and looks at the
+//! pages: each word of the package is on them, a list has the same numbers
+//! in each format, and nothing on a slide overlaps or runs off it unreported.
 //!
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use docling::{DocumentConverter, InputFormat, SourceDocument};
 use docling_core::tree::{ItemTree, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, Node};
-use waddle_core::{Target, docx, odp, ods, odt, xlsx};
+use waddle_core::{Output, Reason, Target, docx, odp, ods, odt, xlsx};
 
 const FORMATS: &[&str] = &["md", "doc", "docx", "odf", "html", "pptx", "xlsx"];
+
+const TARGETS: [Target; 5] = [
+    Target::Odt,
+    Target::Docx,
+    Target::Ods,
+    Target::Odp,
+    Target::Xlsx,
+];
+
+/// How many documents, or LibreOffice instances, are worked on at a time.
+const WORKERS: usize = 4;
+
+/// The height of a slide in centimeters.
+const SLIDE_HEIGHT: f64 = 15.75;
 
 /// The crate's own data directory, and the repository-root mirror beside it.
 /// docling.rs 1.50 moved most sources out of the crate into a mirror at the
@@ -75,7 +92,7 @@ fn sources((dir, mirror): &(PathBuf, PathBuf), format: &str) -> Vec<PathBuf> {
     paths
 }
 
-fn write(target: Target, doc: &DoclingDocument) -> Result<Vec<u8>, String> {
+fn write(target: Target, doc: &DoclingDocument) -> Result<Output, String> {
     match target {
         Target::Odt => odt::write(doc),
         Target::Docx => docx::write(doc),
@@ -83,7 +100,6 @@ fn write(target: Target, doc: &DoclingDocument) -> Result<Vec<u8>, String> {
         Target::Odp => odp::write(doc),
         Target::Xlsx => xlsx::write(doc),
     }
-    .map(|out| out.bytes)
     .map_err(|e| e.to_string())
 }
 
@@ -406,7 +422,7 @@ fn docx_placeholder() -> &'static str {
         let back = read_back(
             Target::Docx,
             "placeholder.docx",
-            write(Target::Docx, &doc).unwrap(),
+            write(Target::Docx, &doc).unwrap().bytes,
         )
         .unwrap();
         let image = back.nodes().iter().find_map(|n| {
@@ -588,35 +604,6 @@ fn shape_of(debug: &str) -> String {
     out
 }
 
-fn opens_in_writer(target: Target, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let dir = std::env::temp_dir().join(format!("waddle-corpus-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let odt = dir.join(format!("{name}.{target}"));
-    std::fs::write(&odt, bytes).map_err(|e| e.to_string())?;
-    let result = Command::new("soffice")
-        .arg("--headless")
-        .arg(format!(
-            "-env:UserInstallation=file://{}",
-            dir.join("profile").display()
-        ))
-        .args(["--convert-to", "pdf", "--outdir"])
-        .arg(&dir)
-        .arg(&odt)
-        .output()
-        .map_err(|e| e.to_string())?;
-    let ok = result.status.success() && dir.join(format!("{name}.pdf")).is_file();
-    let _ = std::fs::remove_dir_all(&dir);
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "Writer did not convert it: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ))
-    }
-}
-
 /// The words of an item, or of what is under one with none of its own.
 fn item_words(tree: &ItemTree, id: usize) -> String {
     let item = &tree.items[id];
@@ -730,12 +717,9 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
             return Ok(());
         }
     };
-    let bytes = write(target, &doc)?;
+    let bytes = write(target, &doc)?.bytes;
     if let Some(dir) = std::env::var_os("WADDLE_DUMP") {
         std::fs::write(PathBuf::from(dir).join(format!("{name}.{target}")), &bytes).unwrap();
-    }
-    if std::env::var_os("WADDLE_CORPUS_WRITER").is_some() {
-        opens_in_writer(target, &name, &bytes)?;
     }
     let back = read_back(target, &name, bytes)?;
 
@@ -805,7 +789,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
             problems.push(format!("beside the body {beside:?} became {beside_back:?}"));
         }
     }
-    let again = read_back(target, &name, write(target, &back)?)?;
+    let again = read_back(target, &name, write(target, &back)?.bytes)?;
     let second = |node: &Node| {
         let seen = shape(node);
         if target == Target::Docx {
@@ -853,6 +837,23 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// Each job's result, in no order, with [`WORKERS`] jobs at a time.
+fn in_parallel<T: Sync, R: Send>(jobs: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let take = || {
+        std::iter::from_fn(|| jobs.get(next.fetch_add(1, Ordering::Relaxed)))
+            .map(&work)
+            .collect::<Vec<R>>()
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(take)).collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a check panicked"))
+            .collect()
+    })
+}
+
 #[test]
 fn corpus_round_trips() {
     let Some(dirs) = corpus() else {
@@ -873,40 +874,333 @@ fn corpus_round_trips() {
             continue;
         }
         for path in paths {
-            for target in [
-                Target::Odt,
-                Target::Docx,
-                Target::Ods,
-                Target::Odp,
-                Target::Xlsx,
-            ] {
+            for target in TARGETS {
                 trips.push((format, path.clone(), target));
             }
         }
     }
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut failures = Vec::new();
-        while let Some((format, path, target)) = trips.get(next.fetch_add(1, Ordering::Relaxed)) {
-            if let Err(problem) = check(*target, path) {
-                failures.push(format!(
+    failures.extend(
+        in_parallel(&trips, |(format, path, target)| {
+            check(*target, path).err().map(|problem| {
+                format!(
                     "{format}/{} to {target}: {problem}",
                     path.file_name().unwrap().to_string_lossy()
-                ));
-            }
-        }
-        failures
-    };
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..4).map(|_| scope.spawn(work)).collect();
-        for worker in workers {
-            failures.extend(worker.join().expect("a check panicked"));
-        }
-    });
+                )
+            })
+        })
+        .into_iter()
+        .flatten(),
+    );
     eprintln!(
         "{} corpus trips, {} with problems",
         trips.len(),
         failures.len()
     );
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A source written to every target in a directory, as `<name>.<target>`.
+struct Written {
+    name: String,
+    /// The slides reported as too full, counted from 1.
+    too_full: Vec<usize>,
+}
+
+fn write_all(dir: &Path, format: &str, path: &Path) -> Option<Written> {
+    let name = format!("{format}-{}", path.file_name()?.to_string_lossy());
+    let source = SourceDocument::from_file(path).ok()?;
+    let doc = DocumentConverter::new().convert(source).ok()?.document;
+    let mut too_full = Vec::new();
+    for target in TARGETS {
+        let out = write(target, &doc).expect("the package is written");
+        std::fs::write(dir.join(format!("{name}.{target}")), &out.bytes).expect("temp package");
+        too_full.extend(out.warnings.iter().filter_map(|w| match w.reason {
+            Reason::TooFull(slide) => Some(slide),
+            _ => None,
+        }));
+    }
+    Some(Written { name, too_full })
+}
+
+/// Packages of one target converted by one LibreOffice instance into
+/// `<dir>/<target>-<extension>`.
+struct Conversion {
+    target: Target,
+    extension: &'static str,
+    part: usize,
+    names: Vec<String>,
+}
+
+fn convert(dir: &Path, job: &Conversion) {
+    let Conversion {
+        target,
+        extension,
+        part,
+        names,
+    } = job;
+    let profile = dir.join(format!("profile-{target}-{extension}-{part}"));
+    let result = Command::new("soffice")
+        .arg("--headless")
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            profile.display()
+        ))
+        .args(["--convert-to", extension, "--outdir"])
+        .arg(dir.join(format!("{target}-{extension}")))
+        .args(names.iter().map(|n| dir.join(format!("{n}.{target}"))))
+        .output()
+        .expect("soffice runs");
+    assert!(
+        result.status.success(),
+        "LibreOffice failed on {target}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn pdf_text(path: &Path, mode: &str) -> String {
+    let out = Command::new("pdftotext")
+        .arg(mode)
+        .arg(path)
+        .arg("-")
+        .output()
+        .expect("pdftotext runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The text a package has for its pages: no comment, no description of a
+/// picture and no speaker notes.
+fn text_of(target: Target, package: &Path) -> String {
+    let part = match target {
+        Target::Docx => "word/document.xml",
+        _ => "content.xml",
+    };
+    let file = std::fs::File::open(package).expect("the package");
+    let mut xml = String::new();
+    zip::ZipArchive::new(file)
+        .expect("a ZIP package")
+        .by_name(part)
+        .expect("the document part")
+        .read_to_string(&mut xml)
+        .expect("UTF-8");
+    let mut text = String::new();
+    let mut unseen: Option<&str> = None;
+    for piece in xml.split('<').skip(1) {
+        let (tag, after) = piece.split_once('>').unwrap_or((piece, ""));
+        let name = tag.split([' ', '/']).find(|n| !n.is_empty()).unwrap_or("");
+        if let Some(outer) = unseen {
+            if tag.starts_with('/') && name == outer {
+                unseen = None;
+                text.push_str(after);
+            }
+            continue;
+        }
+        let hidden = [
+            "office:annotation",
+            "svg:title",
+            "svg:desc",
+            "presentation:notes",
+            "w:instrText",
+        ];
+        if hidden.contains(&name) && !tag.starts_with('/') && !tag.ends_with('/') {
+            unseen = Some(name);
+            continue;
+        }
+        let within_a_word = [
+            "text:span",
+            "text:a",
+            "text:bookmark",
+            "w:r",
+            "w:t",
+            "w:rPr",
+        ];
+        if name.starts_with("text:") && !within_a_word.contains(&name)
+            || ["w:p", "w:br", "w:tab"].contains(&name)
+        {
+            text.push(' ');
+        }
+        text.push_str(after);
+    }
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+/// Words that are on the page, with letters `pdftotext` returns in another
+/// order than they are written in.
+const REORDERED_IN_A_PDF: &[&str] = &["ماز\u{650}رونی", "کٲش\u{64f}ر", "မြနမာဘာသာ"];
+
+/// The words of a package that its pages show less often than it has them.
+fn unseen_words(target: Target, package: &Path, pdf: &Path) -> Vec<String> {
+    let shown = words(&pdf_text(pdf, "-raw"));
+    let text = spaced_words(&text_of(target, package));
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for word in text
+        .split(' ')
+        .filter(|w| w.chars().count() > 2 && !REORDERED_IN_A_PDF.contains(w))
+    {
+        *counts.entry(word).or_default() += 1;
+    }
+    let mut unseen: Vec<String> = counts
+        .into_iter()
+        .filter(|(word, count)| shown.matches(word).count() < *count)
+        .map(|(word, _)| word.to_string())
+        .collect();
+    unseen.sort();
+    unseen
+}
+
+/// The numbered lines of a PDF: the last part of the number, and the start of
+/// the text, as much as every page is wide enough for.
+fn numbered_lines(pdf: &Path) -> Vec<(String, String)> {
+    pdf_text(pdf, "-layout")
+        .lines()
+        .filter_map(|line| {
+            let (number, text) = line.trim().split_once(' ')?;
+            let digits = number.strip_suffix('.')?;
+            let last = digits.rsplit('.').next()?;
+            let numeric = digits.chars().all(|c| c.is_ascii_digit() || c == '.');
+            let start: String = words(text).chars().take(14).collect();
+            (numeric && !start.is_empty()).then(|| (last.to_string(), start))
+        })
+        .collect()
+}
+
+/// An attribute of a tag in centimeters.
+fn centimeters(tag: &str, name: &str) -> f64 {
+    tag.split_once(&format!(" {name}=\""))
+        .and_then(|(_, rest)| rest.split_once("cm\""))
+        .and_then(|(value, _)| value.parse().ok())
+        .unwrap_or_else(|| panic!("no {name} in centimeters: {tag}"))
+}
+
+/// What is wrong with the slides as LibreOffice laid them out: frames that
+/// overlap, and an end off the slide that no warning names, or the reverse.
+fn slide_problems(fodp: &str, too_full: &[usize]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (i, page) in fodp.split("<draw:page ").skip(1).enumerate() {
+        let slide = i + 1;
+        let page = page.split("<presentation:notes").next().unwrap_or(page);
+        let mut end = 0.0_f64;
+        for frame in page.split("<draw:frame ").skip(1) {
+            let tag = format!(" {}", frame.split('>').next().unwrap_or(frame));
+            let top = centimeters(&tag, "svg:y");
+            if top < end - 0.05 {
+                problems.push(format!("slide {slide}: overlap at {top} cm"));
+            }
+            end = end.max(top + centimeters(&tag, "svg:height"));
+        }
+        if (end > SLIDE_HEIGHT) != too_full.contains(&slide) {
+            problems.push(format!(
+                "slide {slide}: ends at {end:.1} cm, reported as too full: {}",
+                too_full.contains(&slide)
+            ));
+        }
+    }
+    problems
+}
+
+fn page_problems(dir: &Path, doc: &Written) -> Vec<String> {
+    let name = &doc.name;
+    let file = |target: Target, extension: &str| {
+        dir.join(format!("{target}-{extension}"))
+            .join(format!("{name}.{extension}"))
+    };
+    let mut problems: Vec<String> = TARGETS
+        .iter()
+        .filter(|&&target| !file(target, "pdf").is_file())
+        .map(|target| format!("{name} to {target}: LibreOffice did not convert it"))
+        .collect();
+    if !problems.is_empty() {
+        return problems;
+    }
+    for target in [Target::Odt, Target::Docx, Target::Odp] {
+        // What runs off a slide is not shown, and is reported.
+        if target == Target::Odp && !doc.too_full.is_empty() {
+            continue;
+        }
+        let package = dir.join(format!("{name}.{target}"));
+        let unseen = unseen_words(target, &package, &file(target, "pdf"));
+        if !unseen.is_empty() {
+            problems.push(format!(
+                "{name} to {target}: {} words not shown: {:?}",
+                unseen.len(),
+                &unseen[..unseen.len().min(5)]
+            ));
+        }
+    }
+    let odt = numbered_lines(&file(Target::Odt, "pdf"));
+    let docx = numbered_lines(&file(Target::Docx, "pdf"));
+    if odt != docx {
+        let at = odt.iter().zip(&docx).take_while(|(a, b)| a == b).count();
+        problems.push(format!(
+            "{name}: list numbers differ, odt {:?}, docx {:?}",
+            odt.get(at),
+            docx.get(at)
+        ));
+    }
+    for line in numbered_lines(&file(Target::Odp, "pdf")) {
+        if odt.iter().any(|(_, text)| *text == line.1) && !odt.contains(&line) {
+            problems.push(format!("{name}: number on a slide not in the odt {line:?}"));
+        }
+    }
+    let fodp = std::fs::read_to_string(file(Target::Odp, "fodp")).expect("the flat ODP");
+    problems.extend(
+        slide_problems(&fodp, &doc.too_full)
+            .into_iter()
+            .map(|problem| format!("{name} to odp: {problem}")),
+    );
+    problems
+}
+
+#[test]
+fn corpus_pages_show_everything() {
+    let Some(dirs) = corpus() else {
+        eprintln!("no docling.rs corpus; skipping (WADDLE_CORPUS or ~/clones/docling.rs)");
+        return;
+    };
+    for (program, argument) in [("soffice", "--version"), ("pdftotext", "-v")] {
+        if Command::new(program).arg(argument).output().is_err() {
+            eprintln!("{program} not installed; skipping the pages of the corpus");
+            return;
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("waddle-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let paths: Vec<(&str, PathBuf)> = FORMATS
+        .iter()
+        .flat_map(|&format| sources(&dirs, format).into_iter().map(move |p| (format, p)))
+        .collect();
+    let docs: Vec<Written> = in_parallel(&paths, |(format, path)| write_all(&dir, format, path))
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut jobs = Vec::new();
+    for (target, extension) in TARGETS
+        .map(|target| (target, "pdf"))
+        .into_iter()
+        .chain([(Target::Odp, "fodp")])
+    {
+        for part in 0..2 {
+            let names = docs.iter().skip(part).step_by(2).map(|d| d.name.clone());
+            jobs.push(Conversion {
+                target,
+                extension,
+                part,
+                names: names.collect(),
+            });
+        }
+    }
+    in_parallel(&jobs, |job| convert(&dir, job));
+    let mut problems = in_parallel(&docs, |doc| page_problems(&dir, doc)).concat();
+    problems.sort();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "{} documents on pages, {} problems",
+        docs.len(),
+        problems.len()
+    );
+    assert!(!docs.is_empty(), "docling read none of the corpus");
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }

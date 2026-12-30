@@ -14,8 +14,8 @@ name: ci
 # every push for something no commit here caused is a check nobody reads.
 # DESIGN.md §3.
 #
-# The third installs LibreOffice and runs the round-trip tests, which open
-# every package they write in headless Writer when `soffice` is on the path
+# The third installs LibreOffice and pdftotext and runs the round-trip tests, which open
+# every package they write in headless LibreOffice when `soffice` is on the path
 # and skip that check when it is not. DESIGN.md §6.
 on:
   workflow_dispatch:
@@ -107,8 +107,8 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Install LibreOffice Writer
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer
+      - name: Install LibreOffice and pdftotext
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
 
       - name: Round trip, opened in Writer
-        run: cargo test -p waddle-core --test roundtrip -- --nocapture 2>&1 | tee writer.log && ! grep -q "soffice not installed" writer.log
+        run: cargo test -p waddle-core --test roundtrip -- --nocapture 2>&1 | tee writer.log && ! grep -q "not installed" writer.log

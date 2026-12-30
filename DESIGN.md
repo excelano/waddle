@@ -469,8 +469,16 @@ change would have been noise here. The properties hold across all of the
 corpus; a document that fails one names itself, and the corpus found the
 glued words, the bracketed citation marks and the chart without data on
 its first run. The corpus is a clone on David's machine and the test skips
-without it. `WADDLE_CORPUS_WRITER=1` opens every corpus package in Writer
-as well, a second per document.
+without it.
+
+A second corpus test looks at the pages, since a package can hold a text
+and not show it. It converts every package in LibreOffice and checks that
+each word of an ODT, DOCX or ODP is on its pages, that a numbered list has
+the same numbers in all three, that no frame on a slide overlaps another,
+and that a slide runs off the bottom exactly when a warning says so. A deck
+with such a warning is not checked for its words. ODS and XLSX are only
+converted. It needs `soffice` and `pdftotext` and skips, saying so, without
+them.
 
 Some diffs are inherent because the reader does not look, and the test
 suite lists them by name rather than tolerating diffs in general. From the

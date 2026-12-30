@@ -109,15 +109,20 @@ fn shown(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
 
 /// The lines of a PDF, or `None` without `pdftotext`.
 fn pdf_lines(pdf: &[u8]) -> Option<Vec<String>> {
+    if Command::new("pdftotext").arg("-v").output().is_err() {
+        eprintln!("pdftotext not installed; skipping the text of a PDF");
+        return None;
+    }
     let path = std::env::temp_dir().join(format!("waddle-lines-{}.pdf", std::process::id()));
     std::fs::write(&path, pdf).expect("temp PDF");
     let out = Command::new("pdftotext")
         .arg("-layout")
         .arg(&path)
         .arg("-")
-        .output();
+        .output()
+        .expect("pdftotext runs");
     let _ = std::fs::remove_file(&path);
-    let text = String::from_utf8(out.ok()?.stdout).expect("UTF-8");
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
     Some(
         text.lines()
             .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
