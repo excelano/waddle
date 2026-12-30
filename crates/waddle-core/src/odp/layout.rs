@@ -224,18 +224,22 @@ pub(super) fn layout(title: &[Line], frames: &[Content]) -> Layout {
             highest += PICTURE_STEP;
         }
     }
-    let (frames, _) = place(text_size, highest);
+    let (frames, end) = place(text_size, highest);
     Layout {
         title_size,
         text_size,
         title,
         frames,
-        overflows: fitting.is_none(),
+        overflows: end > PAGE_HEIGHT,
     }
 }
 
 /// The lines a text takes in a width given in ems.
 fn wrapped(text: &str, room: f64) -> usize {
+    text.split('\n').map(|line| wrapped_line(line, room)).sum()
+}
+
+fn wrapped_line(text: &str, room: f64) -> usize {
     const SPACE: f64 = 0.28;
     let room = room.max(1.0);
     let mut lines = 1;
@@ -348,6 +352,7 @@ mod tests {
     fn a_long_word_and_text_without_spaces_wrap() {
         assert_eq!(wrapped("", 10.0), 1);
         assert_eq!(wrapped("one two", 10.0), 1);
+        assert_eq!(wrapped("one\ntwo", 10.0), 2);
         assert_eq!(wrapped(&"a".repeat(35), 10.0), 2);
         assert_eq!(wrapped(&"\u{4e00}".repeat(25), 10.0), 3);
     }

@@ -569,8 +569,10 @@ impl Writer {
     }
 
     fn runs(&mut self, runs: &[Run]) {
+        let mut at_start = true;
         for run in inline::merge_adjacent(runs.to_vec()) {
-            let text = xml::text(&run.text);
+            let mut text = String::new();
+            xml::odf_text(&mut text, &run.text, &mut at_start);
             match &run.href {
                 Some(href) => self.body.push_str(&format!(
                     "<text:a xlink:href=\"{}\">{text}</text:a>",

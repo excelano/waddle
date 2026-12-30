@@ -2025,3 +2025,21 @@ fn a_table_and_a_picture_in_a_cell_are_no_wider_than_the_cell() {
     let width = numbers(&xml, "svg:width=\"")[0];
     assert!(width <= 6.5 / 2.0, "{width}");
 }
+
+#[test]
+fn odp_code_keeps_its_indentation() {
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Code {
+        text: "if x:\n    y  = 1\n\treturn".into(),
+        language: None,
+        pretty: None,
+        orig: None,
+    });
+    let (_, out) = trip(Target::Odp, &doc);
+    let xml = package_part(&out.bytes, "content.xml");
+    assert!(
+        xml.contains("><text:s text:c=\"4\"/>y <text:s text:c=\"1\"/>= 1<"),
+        "{xml}"
+    );
+    assert!(xml.contains("><text:tab/>return<"));
+}

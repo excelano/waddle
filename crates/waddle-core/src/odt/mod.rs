@@ -640,10 +640,10 @@ impl Writer {
                     let name = self.span_name(span);
                     self.body
                         .push_str(&format!("<text:span text:style-name=\"{name}\">"));
-                    self.text(&run.text, &mut at_start);
+                    xml::odf_text(&mut self.body, &run.text, &mut at_start);
                     self.body.push_str("</text:span>");
                 }
-                None => self.text(&run.text, &mut at_start),
+                None => xml::odf_text(&mut self.body, &run.text, &mut at_start),
             }
         }
         if open_href.is_some() {
@@ -701,55 +701,6 @@ impl Writer {
             }
         };
         format!("T{}", index + 1)
-    }
-
-    /// Character data with ODF's whitespace rules: a newline is a line
-    /// break, a tab is a tab, and a run of spaces, or any space at the start
-    /// of a line, is counted in `text:s` because the format collapses it
-    /// otherwise.
-    fn text(&mut self, s: &str, at_start: &mut bool) {
-        let mut spaces = 0usize;
-        for c in s.chars() {
-            if c == ' ' {
-                spaces += 1;
-                continue;
-            }
-            self.spaces(spaces, *at_start);
-            spaces = 0;
-            match c {
-                '\n' => {
-                    self.body.push_str("<text:line-break/>");
-                    *at_start = true;
-                }
-                '\t' => {
-                    self.body.push_str("<text:tab/>");
-                    *at_start = false;
-                }
-                _ => {
-                    self.body.push_str(&xml::text(&c.to_string()));
-                    *at_start = false;
-                }
-            }
-        }
-        self.spaces(spaces, *at_start);
-        if spaces > 0 {
-            *at_start = false;
-        }
-    }
-
-    fn spaces(&mut self, count: usize, at_start: bool) {
-        if count == 0 {
-            return;
-        }
-        if at_start {
-            self.body.push_str(&format!("<text:s text:c=\"{count}\"/>"));
-        } else {
-            self.body.push(' ');
-            if count > 1 {
-                self.body
-                    .push_str(&format!("<text:s text:c=\"{}\"/>", count - 1));
-            }
-        }
     }
 }
 
