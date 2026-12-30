@@ -357,7 +357,7 @@ numeric suffix.
 
 | Node | ODS |
 |---|---|
-| Table | one sheet, a plain rectangular grid of `table:table-cell` in `office:value-type="string"`; short rows padded to the widest, because a ragged row leaves a hole the reader parts on; the leading header rows in a bold cell style, for the reader's sake rather than the round trip's; the footnotes are not written, since a row under the grid would read back as data |
+| Table | one sheet, a plain rectangular grid of `table:table-cell` in `office:value-type="string"`, each the text of its cell without its Markdown, a link as its text with the address after it in parentheses; short rows padded to the widest, because a ragged row leaves a hole the reader parts on; the leading header rows in a bold cell style, for the reader's sake rather than the round trip's; the footnotes are not written, since a row under the grid would read back as data |
 | Chart | with data, its table as a sheet; without, dropped and reported |
 | FieldRegion | a sheet of its keys and values, as it is a table in every other target |
 | Group, TrackItem, Located, Prov, Commented, Track, DoclangOnly | transparent, as elsewhere |
@@ -423,7 +423,7 @@ document has one, and a document that is a deck has one per slide.
 |---|---|
 | Heading, level 1, and a LabeledText with that level | the slide, and a `draw:frame` with `presentation:class="title"` holding its text |
 | Heading, level 2 and deeper | `text:h` in the slide's text box at one outline level shallower, the inverse of the reader |
-| Paragraph, InlineGroup, ScriptText, ListText, CheckboxItem, Code, Formula, Caption, LabeledText, TextDump | `text:p` in the slide's text box; a checkbox keeps its `[x]` marker as text, and code one paragraph per line |
+| Paragraph, InlineGroup, ScriptText, ListText, CheckboxItem, Code, Formula, Caption, LabeledText, TextDump | `text:p` in the slide's text box; a checkbox keeps its `[x]` marker as text, and code one paragraph per line with its spaces and tabs as in ODT |
 | ListItem | nested `text:list` with a generated `text:list-style`, as in ODT |
 | Table, Chart with data, FieldRegion | `table:table` in a `draw:frame` of its own, the caption in a text box before it and a table's footnotes in one after it |
 | Picture, Chart without data | `draw:image` in a frame of its own, sized as in ODT, the caption before it; a node without bytes gets the gray PNG |

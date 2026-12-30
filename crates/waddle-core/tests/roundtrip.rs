@@ -2027,6 +2027,39 @@ fn a_table_and_a_picture_in_a_cell_are_no_wider_than_the_cell() {
 }
 
 #[test]
+fn a_cell_of_a_sheet_has_no_markdown_in_it() {
+    let source = SourceDocument::from_bytes(
+        "t.md",
+        InputFormat::Md,
+        b"| **bold** and `code` | $x_i$ |\n|---|---|\n| *it* & <b | [text](https://e.org/a) |\n| 2 \\* 3 | $7 |\n"
+            .to_vec(),
+    );
+    let doc = DocumentConverter::new()
+        .convert(source)
+        .expect("docling reads Markdown")
+        .document;
+    for target in [Target::Ods, Target::Xlsx] {
+        let (back, out) = trip(target, &doc);
+        assert_fixed_point_for(target, &back);
+        let part = match target {
+            Target::Ods => "content.xml",
+            _ => "xl/worksheets/sheet1.xml",
+        };
+        let xml = package_part(&out.bytes, part);
+        for text in [
+            ">bold and code<",
+            ">x_i<",
+            ">it &amp; &lt;b<",
+            ">text (https://e.org/a)<",
+            ">2 * 3<",
+            ">$7<",
+        ] {
+            assert!(xml.contains(text), "{target:?} {text}: {xml}");
+        }
+    }
+}
+
+#[test]
 fn odp_code_keeps_its_indentation() {
     let mut doc = DoclingDocument::new("t");
     doc.push(Node::Code {

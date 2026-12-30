@@ -95,7 +95,8 @@ invisible layers is written, and a formula is its LaTeX source as code, not an e
 
 ODS and XLSX: one sheet per table, chart with data, or key-value region, named for its
 caption where there is one; every other node is dropped and reported, since a spreadsheet
-has no cell for a heading, a paragraph or a picture. Spans are not written, and table
+has no cell for a heading, a paragraph or a picture. A cell is plain text: formatting is
+dropped, and a link is its text with the address after it in parentheses. Spans are not written, and table
 footnotes are not either. XLSX caps a sheet name at 31 characters, and a document with no
 table gets one empty sheet, because Excel refuses a workbook with none.
 

@@ -11,8 +11,9 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
-use docling_core::{ContentLayer, Node, Table};
+use docling_core::{ContentLayer, DoclingDocument, Node, Table};
 
+use crate::inline::{Formulas, is_blank};
 use crate::node::track_lead;
 use crate::report::{Reason, Warning};
 
@@ -26,14 +27,15 @@ pub struct Sheet {
 
 /// The sheets a document makes, and the nodes that had no cell to go in.
 /// `name_limit` is the longest sheet name the target allows.
-pub fn collect(nodes: &[Node], name_limit: usize) -> (Vec<Sheet>, Vec<Warning>) {
+pub fn collect(doc: &DoclingDocument, name_limit: usize) -> (Vec<Sheet>, Vec<Warning>) {
     let mut walk = Walk {
         sheets: Vec::new(),
         warnings: Vec::new(),
         name_limit,
         group_name: None,
+        formulas: Formulas::of(doc),
     };
-    walk.nodes(nodes);
+    walk.nodes(doc.nodes());
     (walk.sheets, walk.warnings)
 }
 
@@ -59,6 +61,7 @@ struct Walk {
     /// table's caption, so without this a second trip would have no name left
     /// to give the sheet and would not land where the first one did.
     group_name: Option<String>,
+    formulas: Formulas,
 }
 
 impl Walk {
@@ -182,7 +185,7 @@ impl Walk {
             .iter()
             .map(|row| {
                 (0..columns)
-                    .map(|c| row.get(c).cloned().unwrap_or_default())
+                    .map(|c| row.get(c).map(|text| self.plain(text)).unwrap_or_default())
                     .collect()
             })
             .collect();
@@ -191,6 +194,29 @@ impl Walk {
             rows,
             header_rows,
         });
+    }
+
+    /// A cell's text without its Markdown: a sheet has no runs to format, and
+    /// a link is its text with the address after it.
+    fn plain(&self, text: &str) -> String {
+        let runs = self.formulas.markdown(text);
+        // A cell with nothing but a picture keeps docling's marker for it: an
+        // empty one is a hole the ODS reader parts the table on.
+        if is_blank(&runs) {
+            return text.to_string();
+        }
+        let mut out = String::new();
+        for linked in runs.chunk_by(|a, b| a.href == b.href) {
+            let text: String = linked.iter().map(|run| run.text.as_str()).collect();
+            out.push_str(&text);
+            if let Some(href) = &linked[0].href
+                && !href.starts_with('#')
+                && *href != text
+            {
+                out.push_str(&format!(" ({href})"));
+            }
+        }
+        out
     }
 
     /// A sheet name: the caption where there is one, else `Sheet<n>`. Both

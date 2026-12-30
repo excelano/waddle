@@ -32,7 +32,7 @@ const STYLES: &str = include_str!("styles.xml");
 /// Write `doc` as an ODS package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
     // ODF caps a sheet name at 127 characters where Excel stops at 31.
-    let (sheets, warnings) = sheet::collect(doc.nodes(), 127);
+    let (sheets, warnings) = sheet::collect(doc, 127);
     let content = content(&sheets);
     let parts = vec![
         Part {
@@ -90,9 +90,10 @@ fn content(sheets: &[Sheet]) -> String {
                     "Default"
                 };
                 body.push_str(&format!(
-                    "<table:table-cell table:style-name=\"{style}\" office:value-type=\"string\"><text:p>{}</text:p></table:table-cell>",
-                    xml::text(text)
+                    "<table:table-cell table:style-name=\"{style}\" office:value-type=\"string\"><text:p>"
                 ));
+                xml::odf_text(&mut body, text, &mut true);
+                body.push_str("</text:p></table:table-cell>");
             }
             body.push_str("</table:table-row>\n");
         }
@@ -133,7 +134,7 @@ mod tests {
     }
 
     fn content_of(doc: &DoclingDocument) -> String {
-        content(&sheet::collect(doc.nodes(), 127).0)
+        content(&sheet::collect(doc, 127).0)
     }
 
     #[test]
@@ -186,7 +187,7 @@ mod tests {
         doc.add_heading(2, "Heading");
         doc.add_paragraph("prose");
         doc.push(Node::Table(table_of(vec![vec!["a"]], None)));
-        let (sheets, warnings) = sheet::collect(doc.nodes(), 127);
+        let (sheets, warnings) = sheet::collect(&doc, 127);
         // The table is the only thing a spreadsheet has a cell for; the rest
         // is reported rather than dropped in silence. DESIGN.md §7.
         assert_eq!(sheets.len(), 1);
@@ -208,7 +209,7 @@ mod tests {
             height: 1.0,
         });
         doc.push(Node::Table(table_of(vec![vec!["a"]], None)));
-        let (sheets, warnings) = sheet::collect(doc.nodes(), 127);
+        let (sheets, warnings) = sheet::collect(&doc, 127);
         assert_eq!(sheets.len(), 1);
         assert!(warnings.is_empty(), "{warnings:?}");
     }
