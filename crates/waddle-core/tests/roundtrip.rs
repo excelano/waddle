@@ -1481,6 +1481,37 @@ fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
     }
 }
 
+/// docling's readers trim the runs beside an inline formula, and only their
+/// Markdown says where a space goes.
+#[test]
+fn an_inline_formula_keeps_the_spaces_around_it() {
+    let run = |text: &str, formula| docling_core::InlineRun {
+        text: text.into(),
+        formula,
+        ..Default::default()
+    };
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::InlineGroup {
+        unwrapped: false,
+        runs: vec![
+            run("Energy", false),
+            run("E_{k}=m", true),
+            run("here is", false),
+            run("x", true),
+            run(".", false),
+        ],
+        md_text: "Energy $E_{k}=m$ here is $x$.".into(),
+    });
+    for target in [Target::Odt, Target::Docx, Target::Odp] {
+        let (back, _) = trip(target, &doc);
+        let markdown = back.export_to_markdown().replace('\\', "");
+        assert!(
+            markdown.contains("Energy E_{k}=m here is x."),
+            "{target:?}: {markdown}"
+        );
+    }
+}
+
 #[test]
 fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
     let mut doc = DoclingDocument::new("t");

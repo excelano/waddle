@@ -726,11 +726,15 @@ mod tests {
 /// are copied onto the runs, and between two trimmed runs goes what [`gap`]
 /// makes of the Markdown's whitespace there, so a line or paragraph break
 /// between runs stays one. A space between two links, or
-/// between a link and plain text, is linked only when both sides are. If
-/// the two sides do not align, the runs are used as they are.
+/// between a link and plain text, is linked only when both sides are. A
+/// formula is LaTeX on both sides, with `$` around it in the Markdown only, so
+/// it is not read as Markdown. If the two sides do not align, the runs are
+/// used as they are.
 pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     let structured = from_inline_runs(runs);
-    let scanned = from_markdown(md_text);
+    let (md_text, formulas) = set_formulas_aside(md_text, runs);
+    let mut formulas = formulas.into_iter();
+    let scanned = from_markdown(&md_text);
     // Each non-whitespace character of the Markdown: its link, and the
     // whitespace that follows it.
     let mut marks: Vec<(char, Option<&str>, String)> = Vec::new();
@@ -741,7 +745,14 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
                     last.2.push(c);
                 }
             } else {
-                marks.push((c, run.href.as_deref(), String::new()));
+                let formula = (c == FORMULA).then(|| formulas.next()).flatten();
+                let mut own = [0; 4];
+                let text = formula.unwrap_or_else(|| c.encode_utf8(&mut own));
+                marks.extend(
+                    text.chars()
+                        .filter(|c| !c.is_whitespace())
+                        .map(|c| (c, run.href.as_deref(), String::new())),
+                );
             }
         }
     }
@@ -800,6 +811,28 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
         push_piece(&mut out, &run, &mut piece, current.flatten());
     }
     out
+}
+
+/// Stands for a formula in the Markdown: a noncharacter, which no text has.
+const FORMULA: char = '\u{FFFF}';
+
+/// The Markdown with [`FORMULA`] for each formula run it has as `$...$`, and
+/// the text of those runs.
+fn set_formulas_aside<'a>(md_text: &str, runs: &'a [InlineRun]) -> (String, Vec<&'a str>) {
+    let mut out = String::new();
+    let mut formulas = Vec::new();
+    let mut rest = md_text;
+    for run in runs.iter().filter(|run| run.formula) {
+        let formula = run.text.trim();
+        if let Some((before, after)) = rest.split_once(&format!("${formula}$")) {
+            out.push_str(before);
+            out.push(FORMULA);
+            formulas.push(formula);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    (out, formulas)
 }
 
 /// What goes between two trimmed runs for the whitespace the Markdown has
