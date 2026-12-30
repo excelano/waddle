@@ -224,8 +224,9 @@ Markdown, so that "the runs are the text" glues words together. So the runs are 
 link targets are copied onto them aligned character by character with
 whitespace set aside, and only for a paragraph whose runs carry no edge
 whitespace at all is the Markdown's space, or its line breaks, put between two
-runs where it has any. A space between two runs is linked only when both sides
-are. Brackets inside a link's anchor balance, as CommonMark has them, because
+runs where it has any. A formula, and code the Markdown has as written, are the
+same characters on both sides and are not read as Markdown first. A space
+between two runs is linked only when both sides are. Brackets inside a link's anchor balance, as CommonMark has them, because
 Wikipedia writes its citation marks as `[[ 1 ]](#note)`.
 
 **Segler's DOM is the second front end, if ever.** `segler-core` is the
@@ -446,8 +447,8 @@ Writer for that job, and a machine without it skips the check and says so.
 docling.rs's own corpus for the Markdown, DOCX, ODF, HTML, PPTX and XLSX
 formats is read by docling, written to each target, read back, and checked
 for three properties chosen to survive the diffs above: every piece of body
-text in the source is in the result, comparing letters and digits only and
-taking a cell's blocks in place of its flat text; tables and pictures are
+text in the source is in the result, comparing letters, digits and where the
+spaces are, and taking a cell's blocks in place of its flat text; tables and pictures are
 as many as they were; and a second trip is a fixed point.
 Golden files would have carried docling's reader output, which changes
 several times a week for reasons that are not this crate's, and every

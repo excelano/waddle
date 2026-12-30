@@ -8,7 +8,8 @@
 //!
 //! The properties are chosen to survive the diffs the reader cannot close,
 //! so they hold across the corpus rather than on a curated subset: every
-//! piece of body text in the source is somewhere in the result, tables and
+//! piece of body text in the source, with a space wherever it has one, is
+//! somewhere in the result, tables and
 //! pictures are as many as they were, and a second trip is a fixed point.
 //! `WADDLE_CORPUS_WRITER=1` also opens every package in headless Writer,
 //! which takes a second per document.
@@ -105,15 +106,22 @@ fn read_back(target: Target, name: &str, bytes: Vec<u8>) -> Result<DoclingDocume
 /// first: what survives a trip is the words, not the markers, spacing or
 /// escaping around them.
 fn words(s: &str) -> String {
-    s.replace("[x]", "")
+    spaced_words(s).replace(' ', "")
+}
+
+/// [`words`] with one space wherever the text has any.
+fn spaced_words(s: &str) -> String {
+    let kept: String = s
+        .replace("[x]", "")
         .replace("[ ]", "")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A piece of body text, and whether a heading holds it: the DOCX reader
@@ -723,7 +731,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     body_text(doc.nodes(), &mut pieces, &mut anchors);
     let mut back_pieces = Vec::new();
     body_text(back.nodes(), &mut back_pieces, &mut HashSet::new());
-    let haystack = words(
+    let haystack = spaced_words(
         &back_pieces
             .iter()
             .map(|p| p.text.as_str())
@@ -733,7 +741,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     let missing: Vec<&Piece> = pieces
         .iter()
         .filter(|p| {
-            let w = words(&as_the_reader_returns(target, p, &anchors));
+            let w = spaced_words(&as_the_reader_returns(target, p, &anchors));
             !w.is_empty() && !haystack.contains(&w)
         })
         .collect();
