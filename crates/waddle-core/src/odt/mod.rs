@@ -17,7 +17,7 @@ use crate::inline::{
 };
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
-use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
+use crate::media::{self, PLACEHOLDER_PNG, TEXT_WIDTH_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
@@ -45,6 +45,9 @@ const FIXED_AUTOMATIC_STYLES: &str = r#"<style:style style:name="Pbreak" style:f
 <style:style style:name="WaddleTable" style:family="table"><style:table-properties style:width="6.5in" table:align="margins"/></style:style>
 <style:style style:name="WaddleCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.097cm" fo:border="0.5pt solid #000000"/></style:style>
 "#;
+
+/// The padding at the two sides of a `WaddleCell`.
+const CELL_SIDES_IN: f64 = 2.0 * 0.097 / 2.54;
 
 /// ODF's highest outline level.
 const MAX_OUTLINE: u8 = 10;
@@ -182,6 +185,8 @@ pub(super) struct Writer {
     bookmark_names: std::collections::HashSet<String>,
     margin: Margin,
     formulas: Formulas,
+    /// The width in inches inside the table cell being written, if one is.
+    cell_width: Option<f64>,
     warnings: Vec<Warning>,
 }
 
@@ -534,6 +539,10 @@ impl Writer {
                     attrs.push_str(r#" office:value-type="string""#);
                 }
                 self.body.push_str(&format!("<table:table-cell{attrs}>"));
+                let around = self.cell_width;
+                let within = around.unwrap_or(TEXT_WIDTH_IN);
+                self.cell_width =
+                    Some(within * cell.col_span as f64 / columns as f64 - CELL_SIDES_IN);
                 match blocks {
                     Some(blocks) => self.nodes(blocks),
                     None => {
@@ -549,6 +558,7 @@ impl Writer {
                         }
                     }
                 }
+                self.cell_width = around;
                 self.body.push_str("</table:table-cell>");
             }
             self.body.push_str("</table:table-row>\n");
@@ -573,18 +583,15 @@ impl Writer {
         if let Some(caption) = caption {
             self.paragraph("Caption", &caption_runs(caption, caption_href));
         }
-        let (media_type, bytes, width_in, height_in) = match image {
-            Some(image) => {
-                let (w, h) = media::fit(image);
-                (image.mimetype.as_str(), image.data.as_slice(), w, h)
-            }
+        let (width_in, height_in) = media::fit(image, self.cell_width.unwrap_or(TEXT_WIDTH_IN));
+        let (media_type, bytes) = match image {
+            Some(image) => (image.mimetype.as_str(), image.data.as_slice()),
             None => {
                 self.warnings.push(Warning {
                     node: "picture",
                     reason: Reason::Placeholder,
                 });
-                let (w, h) = PLACEHOLDER_SIZE_IN;
-                ("image/png", PLACEHOLDER_PNG, w, h)
+                ("image/png", PLACEHOLDER_PNG)
             }
         };
         let index = self.pictures.len() + 1;

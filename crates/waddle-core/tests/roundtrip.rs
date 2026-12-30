@@ -1963,3 +1963,65 @@ fn odp_lists_keep_their_numbers_and_their_nesting() {
     let xml = package_part(&out.bytes, "content.xml");
     assert_eq!(xml.matches("text:start-value=\"1\"><text:p").count(), 2);
 }
+
+/// Both are as wide as the page allows on their own, and a cell shows only
+/// what fits in it.
+#[test]
+fn a_table_and_a_picture_in_a_cell_are_no_wider_than_the_cell() {
+    let row = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+    let inner = docling_core::Table {
+        rows: vec![row(&["Alpha", "Beta", "Gamma"]), row(&["a", "b", "c"])],
+        ..Default::default()
+    };
+    let picture = Node::Picture {
+        caption: None,
+        caption_href: None,
+        image: Some(docling_core::PictureImage {
+            mimetype: "image/png".into(),
+            width: 16,
+            height: 12,
+            data: PNG.to_vec(),
+            dpi: 96,
+            display_size: Some([6.0, 4.5]),
+        }),
+        classification: None,
+        caption_parent: CaptionParent::Body,
+        caption_location: None,
+        description: None,
+    };
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![row(&["one", "two"]), row(&["", ""])],
+        cell_blocks: Some(vec![
+            vec![Vec::new(), Vec::new()],
+            vec![vec![Node::Table(inner)], vec![picture]],
+        ]),
+        ..Default::default()
+    }));
+    let docx = docx_trip(&doc).1;
+    let xml = package_part(&docx.bytes, "word/document.xml");
+    let numbers = |xml: &str, before: &str| -> Vec<f64> {
+        xml.split(before)
+            .skip(1)
+            .map(|rest| {
+                rest.split(|c: char| !c.is_ascii_digit() && c != '.')
+                    .next()
+                    .unwrap()
+            })
+            .map(|number| number.parse().unwrap())
+            .collect()
+    };
+    let columns = numbers(&xml, "<w:gridCol w:w=\"");
+    assert_eq!(columns.len(), 5);
+    assert!(
+        columns[2..].iter().sum::<f64>() <= columns[0],
+        "{columns:?}"
+    );
+    let emu_per_twip = 635.0;
+    let width = numbers(&xml, "<wp:extent cx=\"")[0];
+    assert!(width <= columns[1] * emu_per_twip, "{width}");
+    let odt = odt_trip(&doc).1;
+    let xml = package_part(&odt.bytes, "content.xml");
+    let width = numbers(&xml, "svg:width=\"")[0];
+    assert!(width <= 6.5 / 2.0, "{width}");
+}

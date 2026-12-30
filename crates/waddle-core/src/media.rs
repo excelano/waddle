@@ -22,7 +22,7 @@ pub const PLACEHOLDER_PNG: &[u8] = &[
 pub const PLACEHOLDER_SIZE_IN: (f64, f64) = (2.0, 1.5);
 
 /// The text width inside the stock page, in inches.
-const TEXT_WIDTH_IN: f64 = 6.5;
+pub const TEXT_WIDTH_IN: f64 = 6.5;
 
 /// A picture's own size in inches: the size its source document displayed it
 /// at where the reader recorded one, else its pixel size at 96 dpi.
@@ -40,11 +40,12 @@ pub fn size(image: &PictureImage) -> (f64, f64) {
     (w, h)
 }
 
-/// A picture's size on the page, scaled down to the text width when wider.
-pub fn fit(image: &PictureImage) -> (f64, f64) {
-    let (w, h) = size(image);
-    if w > TEXT_WIDTH_IN {
-        (TEXT_WIDTH_IN, h * TEXT_WIDTH_IN / w)
+/// The size of a picture, or of the placeholder, scaled down to a width in
+/// inches when wider: the text's, or that of the cell it is in.
+pub fn fit(image: Option<&PictureImage>, width: f64) -> (f64, f64) {
+    let (w, h) = image.map_or(PLACEHOLDER_SIZE_IN, size);
+    if w > width {
+        (width, h * width / w)
     } else {
         (w, h)
     }

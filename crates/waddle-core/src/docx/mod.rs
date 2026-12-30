@@ -20,7 +20,7 @@ use crate::inline::{
 };
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
-use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
+use crate::media::{self, PLACEHOLDER_PNG, TEXT_WIDTH_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
@@ -178,9 +178,8 @@ pub(super) struct Writer {
     numbering: Vec<ListStyle>,
     /// Each `w:num`, as the index of its definition.
     nums: Vec<list::Num>,
-    /// Inside a table cell, where only run formatting keeps a cell rich in
-    /// the reader and only a rich cell keeps its links.
-    in_cell: bool,
+    /// The width in inches inside the table cell being written, if one is.
+    cell_width: Option<f64>,
     /// Link destinations waiting for the next paragraph with text, which is
     /// where the reader looks for a bookmark and where docling's JSON
     /// builder hands an anchor.
@@ -620,12 +619,16 @@ impl Writer {
                 .all(|c| c.column_header)
         };
         let header_rows = (0..table.rows.len()).take_while(|&r| is_header(r)).count();
-        let width = 9360 / columns;
+        let within = self.cell_width.unwrap_or(TEXT_WIDTH_IN);
+        let width = within / columns as f64;
         self.body.push_str(
             "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\"/></w:tblPr><w:tblGrid>",
         );
         for _ in 0..columns {
-            self.body.push_str(&format!("<w:gridCol w:w=\"{width}\"/>"));
+            self.body.push_str(&format!(
+                "<w:gridCol w:w=\"{}\"/>",
+                (width * TWIPS_PER_INCH) as usize
+            ));
         }
         self.body.push_str("</w:tblGrid>\n");
         for (r, row) in covered.iter().enumerate() {
@@ -660,7 +663,9 @@ impl Writer {
                 }
                 self.body
                     .push_str(&format!("<w:tc><w:tcPr>{props}</w:tcPr>"));
-                self.in_cell = true;
+                let around = self.cell_width;
+                self.cell_width = Some(width * cell.col_span as f64 - CELL_SIDES_IN);
+                let start = self.body.len();
                 let blocks = table
                     .cell_blocks
                     .as_ref()
@@ -668,14 +673,7 @@ impl Writer {
                     .and_then(|row| row.get(c))
                     .filter(|blocks| !blocks.is_empty());
                 match blocks {
-                    Some(blocks) => {
-                        self.nodes(blocks);
-                        // A cell ends in a paragraph; after a nested table
-                        // Word requires one.
-                        if matches!(blocks.last(), Some(Node::Table(_))) {
-                            self.body.push_str("<w:p/>");
-                        }
-                    }
+                    Some(blocks) => self.nodes(blocks),
                     None => {
                         let style = if r < header_rows {
                             "TableHead"
@@ -690,7 +688,11 @@ impl Writer {
                         }
                     }
                 }
-                self.in_cell = false;
+                self.cell_width = around;
+                // A cell ends in a paragraph, or Word calls the file corrupt.
+                if self.body.len() == start || self.body.ends_with("</w:tbl>\n") {
+                    self.body.push_str("<w:p/>");
+                }
                 self.body.push_str("</w:tc>");
             }
             self.body.push_str("</w:tr>\n");
@@ -713,32 +715,29 @@ impl Writer {
         if let Some(caption) = caption {
             self.paragraph(Some("Caption"), &caption_runs(caption, caption_href), false);
         }
-        let (media_type, bytes, (width_in, height_in)) = match image {
-            Some(image) => (
-                image.mimetype.as_str(),
-                image.data.as_slice(),
-                media::fit(image),
-            ),
+        let size = media::fit(image, self.cell_width.unwrap_or(TEXT_WIDTH_IN));
+        let (width_in, height_in) = size;
+        let (media_type, bytes) = match image {
+            Some(image) => (image.mimetype.as_str(), image.data.as_slice()),
             None => {
                 self.warnings.push(Warning {
                     node: "picture",
                     reason: Reason::Placeholder,
                 });
-                ("image/png", PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN)
+                ("image/png", PLACEHOLDER_PNG)
             }
         };
-        let (rid, index, extension, svg) =
-            match fallback_png(media_type, bytes, (width_in, height_in)) {
-                Some(png) => {
-                    let (rid, index, extension) = self.media_part("image/png", &png);
-                    let (svg_rid, ..) = self.media_part(media_type, bytes);
-                    (rid, index, extension, Some(svg_rid))
-                }
-                None => {
-                    let (rid, index, extension) = self.media_part(media_type, bytes);
-                    (rid, index, extension, None)
-                }
-            };
+        let (rid, index, extension, svg) = match fallback_png(media_type, bytes, size) {
+            Some(png) => {
+                let (rid, index, extension) = self.media_part("image/png", &png);
+                let (svg_rid, ..) = self.media_part(media_type, bytes);
+                (rid, index, extension, Some(svg_rid))
+            }
+            None => {
+                let (rid, index, extension) = self.media_part(media_type, bytes);
+                (rid, index, extension, None)
+            }
+        };
         // Word's own form for a vector picture: the PNG is the blip every
         // reader draws, and Word 2016 and later draw the SVG it carries.
         let blip = match svg {
@@ -807,7 +806,7 @@ impl Writer {
                     // reader keeps a cell's links only when it finds run
                     // formatting, and it looks at the paragraph's direct runs,
                     // never inside a hyperlink. The run shows nothing.
-                    if self.in_cell {
+                    if self.cell_width.is_some() {
                         self.body
                             .push_str("<w:r><w:rPr><w:u w:val=\"single\"/></w:rPr></w:r>");
                     }
@@ -916,6 +915,10 @@ fn fallback_png(_: &str, _: &[u8], _: (f64, f64)) -> Option<Vec<u8>> {
 }
 
 /// The id of the n-th relationship beyond the two fixed ones.
+const TWIPS_PER_INCH: f64 = 1440.0;
+/// The margins at the two sides of a cell, 108 twips each in `styles.xml`.
+const CELL_SIDES_IN: f64 = 2.0 * 108.0 / TWIPS_PER_INCH;
+
 /// The longest bookmark name Word keeps; it cuts a longer one when it opens
 /// the document, and the links to it break.
 const MAX_BOOKMARK: usize = 40;
