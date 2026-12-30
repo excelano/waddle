@@ -537,7 +537,9 @@ it does not return as a table; the corpus test does not count one for that
 target. Consecutive code blocks merge into one and blank lines inside a
 block are lost. A nested numbered list returns with docling's multilevel
 marker, `1.1.`, and the ordered form in the DocLang-only overlay, which is
-what the writer takes on the next trip. Underline and script survive in
+what the writer takes on the next trip. A second-level item with no first-level
+item before it returns at the first level, and the next trip writes it there;
+the corpus test names the document. Underline and script survive in
 runs, so a paragraph keeps them, but every run comes back trimmed and the
 spacing lives in the Markdown, which is why §4's merge exists. A paragraph
 set wholly in the code font with a code-like character in it is read as a
@@ -547,7 +549,7 @@ undecoded, so the scanner decodes the entities docling writes into a
 destination and writes the character, and the file is right. The reader then
 escapes the `&` of the entity it kept, so a destination with an `&` in it
 returns as `&amp;amp;` and each further trip adds an `amp;`; the corpus test
-expects the double escape in a DOCX trip and names the document whose second
+expects the double escape in a DOCX trip and names the documents whose second
 trip it bites. A hyperlink to a bare fragment, `#section-2`, keeps its target when the
 document holds what it names, an anchor or a heading whose Pandoc identifier
 it is: the writer writes the link as `w:anchor` and a bookmark for each

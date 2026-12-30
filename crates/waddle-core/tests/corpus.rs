@@ -246,13 +246,14 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
 /// rather than tolerated in general. The ODS reader rebuilds a table by
 /// flood-filling the non-empty cells of a sheet, so a table whose filled cells
 /// are not 4-connected returns as several tables, and one with no filled cells
-/// at all does not return: `odf_presentation_02.odp` carries a 1x1 table
-/// holding an empty string, and a spreadsheet has no way to say that a table
-/// was there. The rest hold merged or sparse tables whose blank interiors are
+/// at all does not return: `odf_presentation_02.odp` and
+/// `lists_and_forms.fodt` have a 1x1 table holding an empty string, and a
+/// spreadsheet has no way to say that a table was there. The rest hold merged or sparse tables whose blank interiors are
 /// the gaps the flood fill parts on. DESIGN.md §6.
 const SPARSE_IN_A_SHEET: &[&str] = &[
     "doc_huge_papx_table.doc",
     "word2_heading_styles.doc",
+    "lists_and_forms.fodt",
     "odf_presentation_01.odp",
     "odf_presentation_02.odp",
     "powerpoint_sample.pptx",
@@ -313,7 +314,8 @@ fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String
     escaped_twice_in_destinations(&out)
 }
 
-/// `text` with every `&` inside a link destination written `&amp;amp;`.
+/// `text` with every `&` inside a link destination written `&amp;amp;`. The
+/// writer decodes an entity there once, so an `&amp;` counts as one `&`.
 fn escaped_twice_in_destinations(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -323,7 +325,8 @@ fn escaped_twice_in_destinations(text: &str) -> String {
         let Some(end) = destination_end(rest) else {
             break;
         };
-        out.push_str(&rest[..end].replace('&', "&amp;amp;"));
+        let written = rest[..end].replace("&amp;", "&");
+        out.push_str(&written.replace('&', "&amp;amp;"));
         rest = &rest[end..];
     }
     out.push_str(rest);
@@ -333,10 +336,19 @@ fn escaped_twice_in_destinations(text: &str) -> String {
 /// The corpus documents whose DOCX second trip is not a fixed point because
 /// a link destination has an `&` in it: the reader escapes it twice, so each
 /// trip adds an `amp;`. DESIGN.md §6.
-const AMPERSAND_LINKS_IN_DOCX: &[&str] = &["wiki_duck.html"];
+const AMPERSAND_LINKS_IN_DOCX: &[&str] = &["docx_ampersand_targets.docx", "wiki_duck.html"];
 
 fn ampersand_links_in_docx(target: Target, name: &str) -> bool {
     target == Target::Docx && AMPERSAND_LINKS_IN_DOCX.contains(&name)
+}
+
+/// The corpus documents whose DOCX second trip raises a list item: the DOCX
+/// reader returns a second-level item with no first-level item before it at the
+/// first level, and the next trip writes it there. DESIGN.md §6.
+const NESTED_ITEM_ALONE_IN_DOCX: &[&str] = &["lists_and_forms.fodt"];
+
+fn nested_item_alone_in_docx(target: Target, name: &str) -> bool {
+    target == Target::Docx && NESTED_ITEM_ALONE_IN_DOCX.contains(&name)
 }
 
 /// The corpus documents whose comments change place on an ODT trip: the ODF
@@ -791,6 +803,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         && !sparse_in_a_sheet(target, &name)
         && !orphan_texts_in_docx(target, &name)
         && !ampersand_links_in_docx(target, &name)
+        && !nested_item_alone_in_docx(target, &name)
         && !comments_on_formats_in_odt(target, &name)
     {
         let first = again
