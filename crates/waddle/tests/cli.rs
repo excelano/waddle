@@ -350,3 +350,44 @@ fn dry_run_writes_nothing_and_strict_refuses_a_warning() {
     assert_eq!(out.status.code(), Some(0), "warnings are not failures");
     assert!(dir.join("head.odt").is_file());
 }
+
+/// docling reads JSON it does not know as a code block, which would be a
+/// document of the JSON's own source.
+#[test]
+fn json_that_is_not_doclings_is_exit_1_and_writes_nothing() {
+    let dir = scratch("other-json");
+    for (name, json, said) in [
+        (
+            "cut.json",
+            r#"{"schema_name": "DoclingDocument", "na"#,
+            "docling cannot read the input",
+        ),
+        (
+            "package.json",
+            r#"{"name": "x", "version": "1.0"}"#,
+            "is JSON, but not docling's",
+        ),
+        (
+            "other.json",
+            r#"{"schema_name": "SomethingElse"}"#,
+            "is JSON, but not docling's",
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, json).unwrap();
+        let out = waddle(&[path.to_str().unwrap(), "--to", "odt"], None);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains(said), "{}", text(&out.stderr));
+        assert!(!path.with_extension("odt").exists());
+    }
+}
+
+#[test]
+fn doclings_json_is_read() {
+    let dir = scratch("docling-json");
+    let path = dir.join("ducks.json");
+    let json = format!("\u{feff}\n{}", document().export_to_json());
+    std::fs::write(&path, json).unwrap();
+    let out = waddle(&[path.to_str().unwrap(), "--to", "odt"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}

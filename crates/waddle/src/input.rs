@@ -47,8 +47,10 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
     if bytes.starts_with(b"PK") {
         return Some(Format::Dclx);
     }
-    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    match body.iter().find(|b| !b.is_ascii_whitespace())? {
+    match without_bom(bytes)
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())?
+    {
         b'{' => Some(Format::Json),
         b'<' => Some(Format::Doclang),
         _ => None,
@@ -89,12 +91,29 @@ pub fn read(path: &Path) -> Result<Input, String> {
             "{what} is {other}, not DocLang; waddle reads DocLang, a DocLang archive or docling JSON"
         ));
     }
+    if format == Format::Json && is_other_json(&bytes) {
+        return Err(format!(
+            "{what} is JSON, but not docling's export of a document"
+        ));
+    }
     Ok(Input {
         name,
         bytes,
         format,
         base_dir,
     })
+}
+
+/// Whether the bytes are JSON that is not a `DoclingDocument`, which docling
+/// would read as a code block of its source. JSON that does not parse is left
+/// to docling, which says where it breaks.
+fn is_other_json(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(without_bom(bytes))
+        .is_ok_and(|json| json["schema_name"] != "DoclingDocument")
+}
+
+fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
 /// What a zip is when it is not a DocLang archive, which is one without a
