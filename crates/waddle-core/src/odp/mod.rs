@@ -15,10 +15,15 @@
 //! other side — a deck read in gives one level 1 heading per slide, and
 //! writing it back puts each of them on a slide of its own.
 //!
+//! `layout` decides where the frames go.
+//!
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
+mod layout;
+
 use std::borrow::Cow;
+use std::mem;
 
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
@@ -30,6 +35,7 @@ use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::target::Target;
 use crate::xml;
+use layout::{CELL_EDGE, CELL_SIDE, Content, Line, Place};
 
 const STYLES: &str = include_str!("styles.xml");
 
@@ -81,9 +87,35 @@ struct Picture {
     bytes: Vec<u8>,
 }
 
+/// The paragraph styles. Each slide has its own set, named with its number,
+/// because the text size is the slide's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Style {
+    Title,
+    Heading,
+    Text,
+    TableHeader,
+}
+
+/// A frame's inside and what the layout needs to know of it.
+struct Frame {
+    xml: String,
+    content: Content,
+}
+
 #[derive(Default)]
 struct Writer {
+    pages: String,
+    styles: String,
+    /// The number of the slide being written.
+    slide: usize,
+    /// The slide's frames under its title.
+    frames: Vec<Frame>,
+    /// The inside of the frame being written, and its paragraphs.
     body: String,
+    lines: Vec<Line>,
+    /// How many column styles are written.
+    columns: usize,
     warnings: Vec<Warning>,
     pictures: Vec<Picture>,
 }
@@ -184,47 +216,103 @@ impl Writer {
     }
 
     fn slide(&mut self, number: usize, slide: &Slide<'_>) {
-        self.body.push_str(&format!(
+        self.slide = number;
+        if let Some(title) = slide.title {
+            self.paragraph_as(Style::Title, 0.0, &inline::from_markdown(title));
+        }
+        let title_xml = mem::take(&mut self.body);
+        let title_lines = mem::take(&mut self.lines);
+        // Text accumulates into one frame; a table or a picture closes it and
+        // takes a frame of its own, because the reader reads those from the
+        // frame's descendants rather than from the text box.
+        for node in &slide.body {
+            if takes_own_frame(node) {
+                self.close_text_box();
+                self.block_frame(node);
+            } else {
+                self.text_node(node);
+            }
+        }
+        self.close_text_box();
+
+        let (xml, contents): (Vec<String>, Vec<Content>) = mem::take(&mut self.frames)
+            .into_iter()
+            .map(|frame| (frame.xml, frame.content))
+            .unzip();
+        let layout = layout::layout(&title_lines, &contents);
+        self.slide_styles(layout.title_size, layout.text_size);
+        self.pages.push_str(&format!(
             "<draw:page draw:name=\"{}\" draw:master-page-name=\"Default\">\n",
             xml::attr(&format!("Slide {number}"))
         ));
         // A title frame is what the reader reads as the slide's title; a slide
         // without one is given a heading made from `draw:name` instead, which
         // is content this document did not have. §6.
-        if let Some(title) = slide.title {
-            self.body
-                .push_str("<draw:frame presentation:class=\"title\"><draw:text-box>\n");
-            self.paragraph(&inline::from_markdown(title));
-            self.body.push_str("</draw:text-box></draw:frame>\n");
+        if slide.title.is_some() {
+            let title = format!("<draw:text-box>\n{title_xml}</draw:text-box>");
+            self.frame(" presentation:class=\"title\"", layout.title, &title);
         }
-        // Text accumulates into one frame; a table or a picture closes it and
-        // takes a frame of its own, because the reader reads those from the
-        // frame's descendants rather than from the text box.
-        let mut open = false;
-        for node in &slide.body {
-            if takes_own_frame(node) {
-                self.close_text_box(&mut open);
-                self.block_frame(node);
-            } else {
-                self.open_text_box(&mut open);
-                self.text_node(node);
-            }
+        for (xml, place) in xml.iter().zip(&layout.frames) {
+            self.frame("", *place, xml);
         }
-        self.close_text_box(&mut open);
-        self.body.push_str("</draw:page>\n");
-    }
-
-    fn open_text_box(&mut self, open: &mut bool) {
-        if !*open {
-            self.body.push_str("<draw:frame><draw:text-box>\n");
-            *open = true;
+        self.pages.push_str("</draw:page>\n");
+        if layout.overflows {
+            self.warnings.push(Warning {
+                node: "slide",
+                reason: Reason::TooFull(number),
+            });
         }
     }
 
-    fn close_text_box(&mut self, open: &mut bool) {
-        if *open {
-            self.body.push_str("</draw:text-box></draw:frame>\n");
-            *open = false;
+    fn frame(&mut self, class: &str, place: Place, inside: &str) {
+        let Place { top, width, height } = place;
+        self.pages.push_str(&format!(
+            "<draw:frame draw:style-name=\"Frame\"{class} svg:x=\"{}cm\" svg:y=\"{top:.3}cm\" svg:width=\"{width:.3}cm\" svg:height=\"{height:.3}cm\">{inside}</draw:frame>\n",
+            layout::LEFT
+        ));
+    }
+
+    fn slide_styles(&mut self, title: f64, text: f64) {
+        for (style, size, bold) in [
+            (Style::Title, title, true),
+            (Style::Heading, text * layout::HEADING_SCALE, true),
+            (Style::Text, text, false),
+            (Style::TableHeader, text, true),
+        ] {
+            let weight = if bold { "bold" } else { "normal" };
+            self.styles.push_str(&format!(
+                "<style:style style:name=\"{}\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"start\" fo:margin-left=\"0cm\" fo:text-indent=\"0cm\" fo:margin-top=\"0cm\" fo:margin-bottom=\"{:.1}pt\"/><style:text-properties fo:font-family=\"'Liberation Sans'\" fo:font-size=\"{size:.1}pt\" style:font-size-asian=\"{size:.1}pt\" style:font-size-complex=\"{size:.1}pt\" fo:font-weight=\"{weight}\" style:font-weight-asian=\"{weight}\" style:font-weight-complex=\"{weight}\"/></style:style>\n",
+                self.style_name(style),
+                size * layout::PARAGRAPH_GAP
+            ));
+        }
+        for (name, fill) in [
+            ("Cell", "draw:fill=\"none\""),
+            (
+                "HeaderCell",
+                "draw:fill=\"solid\" draw:fill-color=\"#e6e6e6\"",
+            ),
+        ] {
+            self.styles.push_str(&format!(
+                "<style:style style:name=\"{name}{}\" style:family=\"table-cell\"><style:graphic-properties {fill} fo:padding-left=\"{CELL_SIDE}cm\" fo:padding-right=\"{CELL_SIDE}cm\" fo:padding-top=\"{CELL_EDGE}cm\" fo:padding-bottom=\"{CELL_EDGE}cm\"/><style:paragraph-properties fo:border=\"0.5pt solid #999999\"/></style:style>\n",
+                self.slide
+            ));
+        }
+    }
+
+    fn style_name(&self, style: Style) -> String {
+        format!("{style:?}{}", self.slide)
+    }
+
+    /// What was written since the last frame, in a text box of its own.
+    fn close_text_box(&mut self) {
+        let text = mem::take(&mut self.body);
+        let lines = mem::take(&mut self.lines);
+        if !text.is_empty() {
+            self.frames.push(Frame {
+                xml: format!("<draw:text-box>\n{text}</draw:text-box>"),
+                content: Content::Text(lines),
+            });
         }
     }
 
@@ -281,9 +369,8 @@ impl Writer {
         if inline::is_blank(&runs) {
             return;
         }
-        self.body.push_str("<draw:frame><draw:text-box>\n");
         self.paragraph(&runs);
-        self.body.push_str("</draw:text-box></draw:frame>\n");
+        self.close_text_box();
     }
 
     /// A table's footnotes in a text box of their own, after its frame,
@@ -293,11 +380,10 @@ impl Writer {
         if runs.iter().all(|r| inline::is_blank(r)) {
             return;
         }
-        self.body.push_str("<draw:frame><draw:text-box>\n");
         for note in &runs {
             self.paragraph(note);
         }
-        self.body.push_str("</draw:text-box></draw:frame>\n");
+        self.close_text_box();
     }
 
     /// A table, a chart or a picture in its own frame. The text
@@ -356,10 +442,14 @@ impl Writer {
             // shallower, the inverse of what the reader does. §5.
             Node::Heading { level, text } => {
                 let outline = level.saturating_sub(1).max(1);
-                self.body
-                    .push_str(&format!("<text:h text:outline-level=\"{outline}\">"));
-                self.runs(&inline::from_markdown(text));
+                self.body.push_str(&format!(
+                    "<text:h text:style-name=\"{}\" text:outline-level=\"{outline}\">",
+                    self.style_name(Style::Heading)
+                ));
+                let runs = inline::from_markdown(text);
+                self.runs(&runs);
                 self.body.push_str("</text:h>\n");
+                self.measure(Style::Heading, 0.0, &runs);
             }
             Node::Paragraph { text } | Node::ListText { text, .. } => {
                 self.paragraph(&inline::from_markdown(text))
@@ -379,8 +469,10 @@ impl Writer {
             // stock one, so an ordered list returns unordered. §6.
             Node::ListItem { text, dclx, .. } => {
                 let text = dclx.as_ref().map_or(text.as_str(), |d| d.text.as_str());
-                self.body.push_str("<text:list><text:list-item>");
-                self.paragraph(&inline::from_markdown(text));
+                self.body
+                    .push_str("<text:list text:style-name=\"Bullets\"><text:list-item>");
+                let runs = inline::from_markdown(text);
+                self.paragraph_as(Style::Text, layout::LIST_INDENT, &runs);
                 self.body.push_str("</text:list-item></text:list>\n");
             }
             Node::Code { text, pretty, .. } => {
@@ -409,12 +501,33 @@ impl Writer {
     }
 
     fn paragraph(&mut self, runs: &[Run]) {
+        self.paragraph_as(Style::Text, 0.0, runs);
+    }
+
+    fn paragraph_as(&mut self, style: Style, indent: f64, runs: &[Run]) {
         if inline::is_blank(runs) {
             return;
         }
-        self.body.push_str("<text:p>");
+        self.body.push_str(&format!(
+            "<text:p text:style-name=\"{}\">",
+            self.style_name(style)
+        ));
         self.runs(runs);
         self.body.push_str("</text:p>\n");
+        self.measure(style, indent, runs);
+    }
+
+    fn measure(&mut self, style: Style, indent: f64, runs: &[Run]) {
+        self.lines.push(Line {
+            text: runs.iter().map(|run| run.text.as_str()).collect(),
+            bold: style != Style::Text,
+            scale: if style == Style::Heading {
+                layout::HEADING_SCALE
+            } else {
+                1.0
+            },
+            indent,
+        });
     }
 
     fn runs(&mut self, runs: &[Run]) {
@@ -437,13 +550,21 @@ impl Writer {
         if columns == 0 {
             return;
         }
-        self.body.push_str(&format!(
-            "<draw:frame><table:table>\n<table:table-column table:number-columns-repeated=\"{columns}\"/>\n"
-        ));
+        let header_rows = crate::sheet::header_rows(table);
+        let mut rows = Vec::new();
         for (r, row) in table.rows.iter().enumerate() {
+            let (cell_style, text_style) = if r < header_rows {
+                ("HeaderCell", Style::TableHeader)
+            } else {
+                ("Cell", Style::Text)
+            };
+            let mut cells = Vec::new();
             self.body.push_str("<table:table-row>");
             for c in 0..columns {
-                self.body.push_str("<table:table-cell>");
+                self.body.push_str(&format!(
+                    "<table:table-cell table:style-name=\"{cell_style}{}\">",
+                    self.slide
+                ));
                 // A rich cell keeps its blocks. Flattening them to the cell's
                 // text would hand the reader Markdown to parse again, and the
                 // second trip would not land where the first one did.
@@ -467,20 +588,49 @@ impl Writer {
                     }
                     None => {
                         let text = row.get(c).map_or("", String::as_str);
-                        self.paragraph(&inline::from_markdown(text));
+                        self.paragraph_as(text_style, 0.0, &inline::from_markdown(text));
                     }
                 }
+                let lines = mem::take(&mut self.lines);
+                // LibreOffice gives an empty cell the height of its own
+                // default size, whatever its style says. The reader trims the
+                // space away.
+                if lines.is_empty() {
+                    let style = self.style_name(text_style);
+                    self.body.push_str(&format!(
+                        "<text:p text:style-name=\"{style}\"><text:s/></text:p>"
+                    ));
+                }
+                cells.push(lines);
                 self.body.push_str("</table:table-cell>");
             }
+            rows.push(cells);
             self.body.push_str("</table:table-row>\n");
         }
-        self.body.push_str("</table:table></draw:frame>\n");
+        let columns = layout::columns(&rows);
+        let mut xml = String::from("<table:table>\n");
+        for width in &columns {
+            self.columns += 1;
+            let name = format!("Column{}", self.columns);
+            self.styles.push_str(&format!(
+                "<style:style style:name=\"{name}\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"{width:.3}cm\"/></style:style>\n"
+            ));
+            xml.push_str(&format!(
+                "<table:table-column table:style-name=\"{name}\"/>\n"
+            ));
+        }
+        xml.push_str(&mem::take(&mut self.body));
+        xml.push_str("</table:table>");
+        self.frames.push(Frame {
+            xml,
+            content: Content::Table { columns, rows },
+        });
     }
 
     fn picture_frame(&mut self, image: Option<&PictureImage>) {
         let (media_type, bytes, width_in, height_in) = match image {
             Some(image) => {
-                let (w, h) = media::fit(image);
+                let (w, h) = media::size(image);
                 (image.mimetype.as_str(), image.data.as_slice(), w, h)
             }
             None => {
@@ -494,11 +644,14 @@ impl Writer {
         };
         let index = self.pictures.len() + 1;
         let name = format!("Pictures/image{index}.{}", media::extension(media_type));
-        self.body.push_str(&format!(
-            "<draw:frame svg:width=\"{width_in}in\" svg:height=\"{height_in}in\"><draw:image xlink:href=\"{}\" draw:mime-type=\"{}\"/></draw:frame>\n",
-            xml::attr(&name),
-            xml::attr(media_type)
-        ));
+        self.frames.push(Frame {
+            xml: format!(
+                "<draw:image xlink:href=\"{}\" draw:mime-type=\"{}\"/>",
+                xml::attr(&name),
+                xml::attr(media_type)
+            ),
+            content: Content::picture(width_in * 2.54, height_in * 2.54),
+        });
         self.pictures.push(Picture {
             name,
             media_type: media_type.to_string(),
@@ -528,12 +681,16 @@ impl Writer {
 
     fn content(&self) -> String {
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3">
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3">
+<office:automatic-styles>
+<style:style style:name="Frame" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:auto-grow-height="true" draw:auto-grow-width="false" fo:wrap-option="wrap" draw:textarea-vertical-align="top" draw:textarea-horizontal-align="left" fo:padding-left="0cm" fo:padding-right="0cm" fo:padding-top="0cm" fo:padding-bottom="0cm"/></style:style>
+<text:list-style style:name="Bullets"><text:list-level-style-bullet text:level="1" text:bullet-char="•"><style:list-level-properties text:min-label-width="0.6cm"/><style:text-properties fo:font-family="'Liberation Sans'" fo:font-size="100%"/></text:list-level-style-bullet></text:list-style>
+{}</office:automatic-styles>
 <office:body><office:presentation>
 {}</office:presentation></office:body></office:document-content>
-"#,
-            self.body
+"##,
+            self.styles, self.pages
         )
     }
 }
@@ -595,8 +752,7 @@ mod tests {
         let xml = content_of(&doc);
         assert_eq!(xml.matches("<draw:page ").count(), 2);
         assert_eq!(
-            xml.matches(r#"<draw:frame presentation:class="title">"#)
-                .count(),
+            xml.matches(r#" presentation:class="title" svg:x="#).count(),
             2
         );
         assert!(xml.contains("First"));
@@ -614,6 +770,20 @@ mod tests {
         doc.add_paragraph("one");
         let out = write(&doc).expect("the package writes");
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn a_slide_that_runs_off_the_bottom_is_reported() {
+        let mut doc = DoclingDocument::new("t");
+        doc.add_heading(1, "Short");
+        doc.add_paragraph("one");
+        doc.add_heading(1, "Long");
+        for _ in 0..60 {
+            doc.add_paragraph("one");
+        }
+        let out = write(&doc).expect("the package writes");
+        let warnings: Vec<String> = out.warnings.iter().map(Warning::to_string).collect();
+        assert_eq!(warnings, ["slide 2: too full, its end runs off the bottom"]);
     }
 
     #[test]
@@ -636,7 +806,7 @@ mod tests {
         assert_eq!(xml.matches("<draw:page ").count(), 1);
         // Level 1 is the slide title, so level 2 is ODF outline level 1 —
         // the inverse of what the reader does. DESIGN.md §5.
-        assert!(xml.contains(r#"<text:h text:outline-level="1">"#));
+        assert!(xml.contains(r#"<text:h text:style-name="Heading1" text:outline-level="1">"#));
     }
 
     #[test]
@@ -660,8 +830,10 @@ mod tests {
         let xml = content_of(&doc);
         // The text box closes before the table's frame opens: a frame reads
         // its tables from its descendants and its text from a text box.
-        assert!(xml.contains("</draw:text-box></draw:frame>\n<draw:frame><draw:text-box>"));
-        assert!(xml.contains("<draw:frame><table:table>"));
+        let frames: Vec<&str> = xml.split("<draw:frame ").skip(1).collect();
+        assert_eq!(frames.len(), 3);
+        assert!(frames[0].contains("intro") && frames[1].contains("Table 1"));
+        assert!(frames[2].contains("><table:table>") && !frames[2].contains("<draw:text-box>"));
         assert!(xml.contains("Table 1"));
     }
 

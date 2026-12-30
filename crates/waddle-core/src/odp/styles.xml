@@ -3,6 +3,11 @@
   <office:styles>
     <style:style style:name="Default" style:family="paragraph"/>
   </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="PM1">
+      <style:page-layout-properties fo:page-width="28cm" fo:page-height="15.75cm" fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm" style:print-orientation="landscape"/>
+    </style:page-layout>
+  </office:automatic-styles>
   <office:master-styles>
     <style:master-page style:name="Default" style:page-layout-name="PM1"/>
   </office:master-styles>

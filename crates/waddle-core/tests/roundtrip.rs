@@ -1279,6 +1279,70 @@ fn odp_slides_split_on_level_one_headings_and_come_back() {
 /// A page break opens a slide with no title, and the reader names that slide
 /// from its `draw:name` — a level 1 heading the document did not carry. It is
 /// the one thing a slide adds rather than loses. DESIGN.md §6.
+/// The reader takes no notice of where anything is, so the places are read
+/// from LibreOffice, which makes a frame higher when its content is.
+#[test]
+fn odp_frames_are_on_the_slide_and_apart() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "A title");
+    for _ in 0..5 {
+        doc.add_paragraph("Some words that go on for a while. ".repeat(6).trim());
+    }
+    let row = |cells: [&str; 3]| cells.map(String::from).to_vec();
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![
+            row(["Name", "", "Note"]),
+            row(["one", "", "short"]),
+            row(["", "", &"a long note ".repeat(12)]),
+            row(["three", "3", ""]),
+        ],
+        ..Default::default()
+    }));
+    doc.push(Node::Picture {
+        caption: Some("A picture larger than the slide".into()),
+        caption_href: None,
+        image: Some(docling_core::PictureImage {
+            mimetype: "image/png".into(),
+            width: 16,
+            height: 12,
+            data: PNG.to_vec(),
+            dpi: 96,
+            display_size: Some([40.0, 30.0]),
+        }),
+        classification: None,
+        caption_parent: CaptionParent::Body,
+        caption_location: None,
+        description: None,
+    });
+    let (_, out) = trip(Target::Odp, &doc);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let Some(flat) = converted("places.odp", &out.bytes, "fodp", "fodp") else {
+        return;
+    };
+    let flat = String::from_utf8(flat).expect("UTF-8");
+    let slide = &flat[flat.find("<draw:page ").expect("a slide")..];
+    let length = |frame: &str, name: &str| -> f64 {
+        let value = frame.split(&format!(" svg:{name}=\"")).nth(1).expect(name);
+        let value = value.split_once("cm\"").expect("centimeters").0;
+        value.parse().expect("a number")
+    };
+    let mut bottom = 0.0;
+    let mut count = 0;
+    for frame in slide.split("<draw:frame ").skip(1) {
+        let frame = &frame[..frame.find('>').expect("the tag ends")];
+        if frame.contains("presentation:class=\"notes\"") {
+            break;
+        }
+        let top = length(frame, "y");
+        assert!(top >= bottom, "{frame} starts above {bottom}");
+        assert!(length(frame, "x") + length(frame, "width") <= 28.0);
+        bottom = top + length(frame, "height");
+        count += 1;
+    }
+    assert_eq!(count, 5);
+    assert!(bottom <= 15.75, "the last frame ends at {bottom}");
+}
+
 #[test]
 fn odp_an_untitled_slide_comes_back_named() {
     let mut doc = DoclingDocument::new("t");

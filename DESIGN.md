@@ -395,6 +395,17 @@ carry no caption and the sheet would be renamed `Sheet<n>`.
 
 ### ODP
 
+The model has no geometry, and a frame without a position is drawn in the
+corner, so `odp/layout.rs` gives each one a place: the title at the top and the
+frames under it at the slide's full width, in document order, on LibreOffice's
+own 16:9 page. A slide too full at 18 pt gets smaller text, down to 10 pt, and
+pictures share the height that is left. A slide too full at 10 pt runs off the
+bottom and raises a warning with its number: a second slide would be one the
+document did not have. Text is measured by an estimate of each character's
+width, since the crate has no font, and the corpus is how it was calibrated.
+LibreOffice makes a frame higher when its text is, so an estimate too low is an
+overlap and one too high a gap.
+
 A presentation is slides. **A level 1 heading starts a slide and becomes its
 title, a `PageBreak` starts a
 slide with no title, and a document with neither is one slide.** That is the

@@ -423,6 +423,19 @@ fn docx_placeholder() -> &'static str {
     })
 }
 
+/// A picture on a slide is as large as the rest of the slide leaves room for,
+/// and an untitled slide returns with a title.
+fn without_display_size(shape: &str) -> String {
+    const SIZE: &str = "display_size: Some([";
+    let mut parts = shape.split(SIZE);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.push_str("display_size: ");
+        out.push_str(part.split_once("])").map_or(part, |(_, rest)| rest));
+    }
+    out
+}
+
 /// The index of the `)` that closes a link destination, parentheses inside it
 /// balanced: `Taxonomy_(biology))` closes at the second.
 fn destination_end(dest: &str) -> Option<usize> {
@@ -797,6 +810,8 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         let seen = shape(node);
         if target == Target::Docx {
             seen.replace(&shape_of(docx_placeholder()), "image: None")
+        } else if target == Target::Odp {
+            without_display_size(&seen)
         } else {
             seen
         }

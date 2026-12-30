@@ -19,7 +19,7 @@ pub struct Output {
 /// One node the target could not carry as it was, named by its variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
-    /// The variant name from [`crate::node::kind`].
+    /// The variant name from [`crate::node::kind`], or `slide`.
     pub node: &'static str,
     pub reason: Reason,
 }
@@ -36,6 +36,9 @@ pub enum Reason {
     Placeholder,
     /// A track was written without the audio or video its cues are timed to.
     Recording,
+    /// The slide with this number has more on it than fits at the smallest
+    /// text size.
+    TooFull(usize),
 }
 
 impl fmt::Display for Warning {
@@ -47,6 +50,11 @@ impl fmt::Display for Warning {
             }
             Reason::Placeholder => write!(f, "{}: written as a placeholder", self.node),
             Reason::Recording => write!(f, "{}: written without its recording", self.node),
+            Reason::TooFull(number) => write!(
+                f,
+                "{} {number}: too full, its end runs off the bottom",
+                self.node
+            ),
         }
     }
 }
