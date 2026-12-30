@@ -452,24 +452,26 @@ impl Writer {
         let nodes = nodes.iter().copied();
         let items = items(nodes, &self.formulas, &mut self.warnings);
         let mut depth = 0;
-        // LibreOffice counts on from the list before on the same slide,
-        // unless the first item says its number.
-        let mut start = String::new();
+        // LibreOffice counts on from the list before on the same slide unless
+        // the item says where to start, and adds that to the start in the
+        // style, which is the one the reader takes: 1 is the style's own.
+        let mut restart = "";
         for step in list::steps(&items) {
             match step {
                 Step::OpenList(style) => {
-                    let level = style.levels[depth];
-                    if level.ordered {
-                        start = format!(" text:start-value=\"{}\"", level.start);
-                    }
+                    restart = if style.levels[depth].ordered {
+                        " text:start-value=\"1\""
+                    } else {
+                        ""
+                    };
                     let name = list::named(&mut self.lists, style);
                     self.body
                         .push_str(&format!("<text:list text:style-name=\"{name}\">"));
                     depth += 1;
                 }
                 Step::Item(item) => {
-                    let start = mem::take(&mut start);
-                    self.body.push_str(&format!("<text:list-item{start}>"));
+                    let restart = mem::take(&mut restart);
+                    self.body.push_str(&format!("<text:list-item{restart}>"));
                     let indent = layout::LIST_INDENT * depth as f64;
                     self.paragraph_as(Style::Text, indent, &item.runs);
                 }

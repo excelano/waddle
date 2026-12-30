@@ -107,6 +107,25 @@ fn shown(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
     )
 }
 
+/// The lines of a PDF, or `None` without `pdftotext`.
+fn pdf_lines(pdf: &[u8]) -> Option<Vec<String>> {
+    let path = std::env::temp_dir().join(format!("waddle-lines-{}.pdf", std::process::id()));
+    std::fs::write(&path, pdf).expect("temp PDF");
+    let out = Command::new("pdftotext")
+        .arg("-layout")
+        .arg(&path)
+        .arg("-")
+        .output();
+    let _ = std::fs::remove_file(&path);
+    let text = String::from_utf8(out.ok()?.stdout).expect("UTF-8");
+    Some(
+        text.lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|line| !line.is_empty())
+            .collect(),
+    )
+}
+
 /// The package converted by LibreOffice, or `None` without it.
 fn converted(name: &str, bytes: &[u8], filter: &str, extension: &str) -> Option<Vec<u8>> {
     if Command::new("soffice").arg("--version").output().is_err() {
@@ -1947,6 +1966,7 @@ fn odp_lists_keep_their_numbers_and_their_nesting() {
     }
     doc.add_paragraph("Between.");
     doc.push(item(true, 1, true, 0, "one again"));
+    doc.push(item(true, 7, true, 0, "seven"));
     let (back, out) = trip(Target::Odp, &doc);
     assert_fixed_point_for(Target::Odp, &back);
     let markdown = back.export_to_markdown();
@@ -1959,9 +1979,23 @@ fn odp_lists_keep_their_numbers_and_their_nesting() {
     ] {
         assert!(markdown.contains(line), "{line}: {markdown}");
     }
-    // LibreOffice counts on from the list before unless the item says so.
-    let xml = package_part(&out.bytes, "content.xml");
-    assert_eq!(xml.matches("text:start-value=\"1\"><text:p").count(), 2);
+    let Some(pdf) = converted("lists.odp", &out.bytes, "pdf", "pdf") else {
+        return;
+    };
+    let Some(lines) = pdf_lines(&pdf) else {
+        return;
+    };
+    let expected = [
+        "Lists",
+        "3. three",
+        "4. four",
+        "\u{25e6} under four",
+        "1. one",
+        "Between.",
+        "1. one again",
+        "7. seven",
+    ];
+    assert_eq!(lines, expected);
 }
 
 /// Both are as wide as the page allows on their own, and a cell shows only
