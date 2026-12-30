@@ -1705,6 +1705,15 @@ fn a_list_with_letters_for_markers_is_one_list() {
     ] {
         doc.push(numbered(1, first, Some(marker), text));
     }
+    let mut full_width = DoclingDocument::new("t");
+    for (first, marker, text) in [(true, "\u{ff11}.", "one"), (false, "\u{ff12}.", "two")] {
+        let mut node = numbered(1, first, None, text);
+        if let Node::ListItem { marker: own, .. } = &mut node {
+            *own = Some(marker.into());
+        }
+        full_width.push(node);
+    }
+    assert_shown("full-width", &full_width, &["1. one", "2. two"]);
     assert_shown(
         "letters",
         &doc,

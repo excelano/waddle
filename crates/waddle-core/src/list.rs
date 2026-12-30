@@ -112,7 +112,7 @@ fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option
         dclx,
         href,
         layer,
-        marker: _,
+        marker,
         split: _,
         location: _,
     } = node
@@ -146,11 +146,12 @@ fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option
     if is_blank(&runs) {
         return None;
     }
-    // The marker is on the DocLang-only form where docling did not count.
-    let marker = dclx
-        .as_ref()
-        .filter(|d| d.ordered && !flat_ordered)
-        .and_then(|d| d.marker.clone());
+    // Where docling did not count, the item has its marker, on the
+    // DocLang-only form when the flat text has it too.
+    let marker = match dclx {
+        Some(d) if d.ordered && !flat_ordered => d.marker.clone(),
+        _ => marker.clone().filter(|_| ordered),
+    };
     let number = match &marker {
         Some(marker) => number_in(marker),
         None => Some(*number),
