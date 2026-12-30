@@ -33,7 +33,10 @@ pub struct Style {
 /// One item as the writers need it.
 pub struct Item {
     pub ordered: bool,
-    pub number: u64,
+    /// Its number, where docling gives one: every item with a letter or a
+    /// roman numeral for a marker has the number 1.
+    pub number: Option<u64>,
+    marker: Option<String>,
     pub first_in_list: bool,
     pub level: usize,
     pub runs: Vec<Run>,
@@ -44,9 +47,52 @@ impl Item {
     pub fn level_style(&self) -> Level {
         Level {
             ordered: self.ordered,
-            start: if self.ordered { self.number.max(1) } else { 1 },
+            start: match self.number {
+                Some(number) if self.ordered => number.max(1),
+                _ => 1,
+            },
         }
     }
+}
+
+/// How far a list has counted.
+#[derive(Debug, Default)]
+pub struct Count {
+    last: Option<u64>,
+    first_marker: Option<String>,
+}
+
+impl Count {
+    /// Whether an item breaks the count, which is a new list where docling
+    /// marks none: its number does not follow, or without numbers its marker
+    /// is the one the list started with.
+    pub fn broken_by(&self, item: &Item) -> bool {
+        item.ordered
+            && match (self.last, item.number) {
+                (Some(last), Some(number)) => number != last + 1,
+                (None, None) => item.marker.is_some() && item.marker == self.first_marker,
+                _ => false,
+            }
+    }
+
+    pub fn add(&mut self, item: &Item) {
+        self.last = item.number.filter(|_| item.ordered);
+        if self.first_marker.is_none() {
+            self.first_marker = item.marker.clone();
+        }
+    }
+}
+
+/// The number in a marker of digits and punctuation, its last: 4 in `2.4.`.
+fn number_in(marker: &str) -> Option<u64> {
+    if marker
+        .chars()
+        .any(|c| c.is_alphanumeric() && !c.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = marker.split(|c: char| !c.is_ascii_digit());
+    digits.rev().find(|d| !d.is_empty())?.parse().ok()
 }
 
 /// The items of a run of list-item nodes, off-layer and blank ones left out
@@ -57,7 +103,7 @@ pub fn items(nodes: &[Node], warnings: &mut Vec<Warning>) -> Vec<Item> {
 
 fn item(node: &Node, warnings: &mut Vec<Warning>) -> Option<Item> {
     let Node::ListItem {
-        ordered,
+        ordered: flat_ordered,
         number,
         first_in_list,
         text,
@@ -84,7 +130,7 @@ fn item(node: &Node, warnings: &mut Vec<Warning>) -> Option<Item> {
     let (ordered, mut runs) = match dclx {
         Some(d) if !d.runs.is_empty() => (d.ordered, inline::from_group(&d.text, &d.runs)),
         Some(d) => (d.ordered, inline::from_markdown(&d.text)),
-        None => (*ordered, inline::from_markdown(text)),
+        None => (*flat_ordered, inline::from_markdown(text)),
     };
     // The item's own target applies when its text carries no link of its
     // own; the HTML reader sets both, and the text's markup wins.
@@ -99,9 +145,19 @@ fn item(node: &Node, warnings: &mut Vec<Warning>) -> Option<Item> {
     if is_blank(&runs) {
         return None;
     }
+    // The marker is on the DocLang-only form where docling did not count.
+    let marker = dclx
+        .as_ref()
+        .filter(|d| d.ordered && !flat_ordered)
+        .and_then(|d| d.marker.clone());
+    let number = match &marker {
+        Some(marker) => number_in(marker),
+        None => Some(*number),
+    };
     Some(Item {
         ordered,
-        number: *number,
+        number,
+        marker,
         first_in_list: *first_in_list,
         level: *level as usize,
         runs,

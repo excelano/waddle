@@ -16,7 +16,7 @@
 use docling_core::Node;
 
 use super::Writer;
-use crate::list::{Level, Style, items, seen_levels, style};
+use crate::list::{Count, Level, Style, items, seen_levels, style};
 
 /// ODF's deepest list level.
 const LEVELS: usize = 10;
@@ -28,8 +28,11 @@ pub(super) fn style_name(index: usize) -> String {
 /// The `text:list-style` for a style.
 pub(super) fn style_xml(style: &Style, name: &str) -> String {
     let mut out = format!("<text:list-style style:name=\"{name}\">\n");
+    // How many numbered levels end at this one.
+    let mut numbered = 0;
     for (i, level) in style.levels.iter().enumerate() {
         let depth = i + 1;
+        numbered = if level.ordered { numbered + 1 } else { 0 };
         let indent = 0.5 * depth as f64;
         let properties = format!(
             "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment text:label-followed-by=\"listtab\" text:list-tab-stop-position=\"{indent:.2}in\" fo:text-indent=\"-0.25in\" fo:margin-left=\"{indent:.2}in\"/></style:list-level-properties>"
@@ -40,10 +43,11 @@ pub(super) fn style_xml(style: &Style, name: &str) -> String {
             } else {
                 String::new()
             };
-            // Writer shows the enclosing numbers too (`1.1.`); the reader
-            // reads only the prefix and suffix, so the marker returns as `1.`.
+            // Writer shows the enclosing numbers too (`1.1.`), as far out as
+            // there are no bullets; the reader reads only the prefix and
+            // suffix, so the marker returns as `1.`.
             out.push_str(&format!(
-                "<text:list-level-style-number text:level=\"{depth}\" style:num-suffix=\".\" style:num-format=\"1\" text:display-levels=\"{depth}\"{start}>{properties}</text:list-level-style-number>\n"
+                "<text:list-level-style-number text:level=\"{depth}\" style:num-suffix=\".\" style:num-format=\"1\" text:display-levels=\"{numbered}\"{start}>{properties}</text:list-level-style-number>\n"
             ));
         } else {
             let bullet = ["•", "◦", "▪"][i % 3];
@@ -61,8 +65,7 @@ struct Open {
     level: Level,
     item_open: bool,
     has_items: bool,
-    /// The last ordered item's number, for a break in the count.
-    last_number: Option<u64>,
+    count: Count,
 }
 
 impl Writer {
@@ -82,7 +85,7 @@ impl Writer {
                 let top = stack.last_mut().expect("a list is open");
                 let restart = (item.first_in_list && top.has_items)
                     || top.level.ordered != item.ordered
-                    || (item.ordered && top.last_number.is_some_and(|n| item.number != n + 1));
+                    || top.count.broken_by(item);
                 if restart {
                     self.close_list(&mut stack);
                 } else if top.item_open {
@@ -101,7 +104,7 @@ impl Writer {
                     level,
                     item_open: false,
                     has_items: false,
-                    last_number: None,
+                    count: Count::default(),
                 });
             }
             self.body
@@ -111,7 +114,7 @@ impl Writer {
             let top = stack.last_mut().expect("a list is open");
             top.item_open = true;
             top.has_items = true;
-            top.last_number = item.ordered.then_some(item.number);
+            top.count.add(item);
         }
         while !stack.is_empty() {
             self.close_list(&mut stack);

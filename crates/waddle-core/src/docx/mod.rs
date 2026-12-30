@@ -175,7 +175,7 @@ pub(super) struct Writer {
     media: Vec<Media>,
     numbering: Vec<ListStyle>,
     /// Each `w:num`, as the index of its definition.
-    nums: Vec<usize>,
+    nums: Vec<list::Num>,
     /// Inside a table cell, where only run formatting keeps a cell rich in
     /// the reader and only a rich cell keeps its links.
     in_cell: bool,

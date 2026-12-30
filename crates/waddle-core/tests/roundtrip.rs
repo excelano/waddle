@@ -90,11 +90,31 @@ fn ods_trip(doc: &DoclingDocument) -> (DoclingDocument, Output) {
 /// own profile directory so parallel tests do not share one instance.
 /// `name` carries the package's extension.
 fn assert_opens_in_writer(name: &str, bytes: &[u8]) {
+    converted(name, bytes, "pdf", "pdf");
+}
+
+/// The lines of a package as LibreOffice shows them, list numbers included,
+/// or `None` without LibreOffice.
+fn shown(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
+    let text = converted(name, bytes, "txt:Text (encoded):UTF8", "txt")?;
+    let text = String::from_utf8(text).expect("UTF-8");
+    let lines = text.trim_start_matches('\u{feff}').lines();
+    Some(
+        lines
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|line| !line.is_empty())
+            .collect(),
+    )
+}
+
+/// The package converted by LibreOffice, or `None` without it.
+fn converted(name: &str, bytes: &[u8], filter: &str, extension: &str) -> Option<Vec<u8>> {
     if Command::new("soffice").arg("--version").output().is_err() {
         eprintln!("soffice not installed; skipping the Writer check for {name}");
-        return;
+        return None;
     }
-    let dir = std::env::temp_dir().join(format!("waddle-writer-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("waddle-{extension}-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     let odt = dir.join(name);
@@ -106,20 +126,22 @@ fn assert_opens_in_writer(name: &str, bytes: &[u8]) {
             dir.join("profile").display()
         ))
         .arg("--convert-to")
-        .arg("pdf")
+        .arg(filter)
         .arg("--outdir")
         .arg(&dir)
         .arg(&odt)
         .output()
         .expect("soffice runs");
-    let pdf = dir.join(name).with_extension("pdf");
+    let file = dir.join(name).with_extension(extension);
     assert!(
-        result.status.success() && pdf.is_file(),
+        result.status.success() && file.is_file(),
         "Writer did not convert {name}: {}{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+    let converted = std::fs::read(&file).expect("the converted file");
     let _ = std::fs::remove_dir_all(&dir);
+    Some(converted)
 }
 
 /// The document's nodes with their page geometry set aside.
@@ -1483,6 +1505,155 @@ fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
         assert!(note.ends_with("]: Why & how?"), "{note}");
         assert_fixed_point_for(target, &back);
     }
+}
+
+fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
+    Node::ListItem {
+        ordered: marker.is_none(),
+        number,
+        first_in_list,
+        text: marker.map_or(text.to_string(), |m| format!("{m} {text}")),
+        level: 0,
+        marker: None,
+        location: None,
+        dclx: marker.map(|m| docling_core::ListItemDclx {
+            ordered: true,
+            marker: Some(m.into()),
+            text: text.into(),
+            runs: Vec::new(),
+        }),
+        split: None,
+        href: None,
+        layer: None,
+    }
+}
+
+fn assert_shown(name: &str, doc: &DoclingDocument, expected: &[&str]) {
+    for target in [Target::Odt, Target::Docx] {
+        let (back, out) = trip(target, doc);
+        assert_fixed_point_for(target, &back);
+        if let Some(lines) = shown(&format!("{name}.{target}"), &out.bytes) {
+            assert_eq!(lines, expected, "{target:?}");
+        }
+    }
+}
+
+/// The reader counts per list whatever an application shows, so the numbers
+/// are read from LibreOffice.
+#[test]
+fn each_numbered_list_starts_at_its_own_number() {
+    let mut doc = DoclingDocument::new("t");
+    for (number, first, text) in [(1, true, "one"), (2, false, "two")] {
+        doc.push(numbered(number, first, None, text));
+    }
+    doc.push(Node::Paragraph {
+        text: "Between.".into(),
+    });
+    for (number, first, text) in [(1, true, "one again"), (2, false, "two again")] {
+        doc.push(numbered(number, first, None, text));
+    }
+    doc.push(numbered(5, true, None, "five"));
+    assert_shown(
+        "restart",
+        &doc,
+        &[
+            "1. one",
+            "2. two",
+            "Between.",
+            "1. one again",
+            "2. two again",
+            "5. five",
+        ],
+    );
+}
+
+/// A nested list has its own kind and its own count, whatever the lists before
+/// it had at that depth.
+#[test]
+fn a_nested_list_shows_its_own_markers() {
+    let item = |ordered, number, first_in_list, level, text: &str| Node::ListItem {
+        ordered,
+        number,
+        first_in_list,
+        text: text.into(),
+        level,
+        marker: None,
+        location: None,
+        dclx: None,
+        split: None,
+        href: None,
+        layer: None,
+    };
+    let mut doc = DoclingDocument::new("t");
+    for node in [
+        item(false, 1, true, 0, "bullet"),
+        item(false, 1, true, 1, "bullet under it"),
+        item(true, 1, true, 0, "one"),
+        item(true, 1, true, 1, "first under one"),
+        item(true, 2, false, 1, "second under one"),
+        item(true, 1, true, 1, "a list after it"),
+        item(true, 2, false, 0, "two"),
+        item(false, 1, true, 1, "bullet under two"),
+        item(true, 1, true, 2, "number under a bullet"),
+        item(true, 3, false, 0, "three"),
+        item(true, 4, true, 1, "a nested four"),
+    ] {
+        doc.push(node);
+    }
+    for (target, nested) in [
+        (Target::Odt, ["1.1.", "1.2.", "1.1.", "3.4."]),
+        (Target::Docx, ["1.", "2.", "1.", "4."]),
+    ] {
+        let (_, out) = trip(target, &doc);
+        let Some(lines) = shown(&format!("nested.{target}"), &out.bytes) else {
+            continue;
+        };
+        let expected = [
+            "• bullet".to_string(),
+            "◦ bullet under it".to_string(),
+            "1. one".to_string(),
+            format!("{} first under one", nested[0]),
+            format!("{} second under one", nested[1]),
+            format!("{} a list after it", nested[2]),
+            "2. two".to_string(),
+            "◦ bullet under two".to_string(),
+            "1. number under a bullet".to_string(),
+            "3. three".to_string(),
+            format!("{} a nested four", nested[3]),
+        ];
+        assert_eq!(lines, expected, "{target:?}");
+    }
+}
+
+/// docling numbers every item 1 when the marker is a letter or a roman
+/// numeral, and the marker alone tells one list from the next.
+#[test]
+fn a_list_with_letters_for_markers_is_one_list() {
+    let mut doc = DoclingDocument::new("t");
+    for (first, marker, text) in [
+        (true, "i.", "one"),
+        (false, "ii.", "two"),
+        (false, "iii.", "three"),
+        (false, "i.", "one again"),
+        (false, "ii.", "two again"),
+        (true, "2.3.", "a decimal"),
+        (false, "2.4.", "the next"),
+    ] {
+        doc.push(numbered(1, first, Some(marker), text));
+    }
+    assert_shown(
+        "letters",
+        &doc,
+        &[
+            "1. one",
+            "2. two",
+            "3. three",
+            "1. one again",
+            "2. two again",
+            "3. a decimal",
+            "4. the next",
+        ],
+    );
 }
 
 /// One comment over two paragraphs is one comment in the package, from the
