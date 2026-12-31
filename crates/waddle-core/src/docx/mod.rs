@@ -20,6 +20,7 @@ use crate::inline::{
 };
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
+use crate::measure::{TEXT_EM_IN, column_needs, column_widths};
 use crate::media::{self, PLACEHOLDER_PNG, TEXT_WIDTH_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -619,16 +620,20 @@ impl Writer {
                 .all(|c| c.column_header)
         };
         let header_rows = (0..table.rows.len()).take_while(|&r| is_header(r)).count();
-        let within = self.cell_width.unwrap_or(TEXT_WIDTH_IN);
-        let width = within / columns as f64;
+        let around = self.cell_width;
+        let widths = column_widths(
+            &column_needs(table, &self.formulas),
+            around.unwrap_or(TEXT_WIDTH_IN),
+            TEXT_EM_IN,
+            CELL_SIDES_IN,
+        );
+        let twips = |inches: f64| (inches * TWIPS_PER_INCH) as usize;
         self.body.push_str(
             "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\"/></w:tblPr><w:tblGrid>",
         );
-        for _ in 0..columns {
-            self.body.push_str(&format!(
-                "<w:gridCol w:w=\"{}\"/>",
-                (width * TWIPS_PER_INCH) as usize
-            ));
+        for &width in &widths {
+            self.body
+                .push_str(&format!("<w:gridCol w:w=\"{}\"/>", twips(width)));
         }
         self.body.push_str("</w:tblGrid>\n");
         for (r, row) in covered.iter().enumerate() {
@@ -638,16 +643,18 @@ impl Writer {
             }
             for (c, slot) in row.iter().enumerate() {
                 let Some(index) = *slot else {
-                    self.body.push_str(
-                        "<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr><w:p/></w:tc>",
-                    );
+                    self.body.push_str(&format!(
+                        "<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/></w:tcPr><w:p/></w:tc>",
+                        twips(widths[c])
+                    ));
                     continue;
                 };
                 let cell = &cells[index];
                 if cell.start_col != c {
                     continue; // inside a horizontal span: no cell of its own
                 }
-                let mut props = String::from("<w:tcW w:w=\"0\" w:type=\"auto\"/>");
+                let width: f64 = widths.iter().skip(c).take(cell.col_span).sum();
+                let mut props = format!("<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", twips(width));
                 if cell.col_span > 1 {
                     props.push_str(&format!("<w:gridSpan w:val=\"{}\"/>", cell.col_span));
                 }
@@ -663,8 +670,7 @@ impl Writer {
                 }
                 self.body
                     .push_str(&format!("<w:tc><w:tcPr>{props}</w:tcPr>"));
-                let around = self.cell_width;
-                self.cell_width = Some(width * cell.col_span as f64 - CELL_SIDES_IN);
+                self.cell_width = Some(width - CELL_SIDES_IN);
                 let start = self.body.len();
                 let blocks = table
                     .cell_blocks

@@ -2109,8 +2109,9 @@ fn a_table_and_a_picture_in_a_cell_are_no_wider_than_the_cell() {
     assert!(width <= columns[1] * emu_per_twip, "{width}");
     let odt = odt_trip(&doc).1;
     let xml = package_part(&odt.bytes, "content.xml");
+    let columns = numbers(&xml, "style:column-width=\"");
     let width = numbers(&xml, "svg:width=\"")[0];
-    assert!(width <= 6.5 / 2.0, "{width}");
+    assert!(width <= columns[1], "{width}: {columns:?}");
 }
 
 #[test]
@@ -2229,4 +2230,43 @@ fn text_on_a_slide_keeps_its_formatting() {
             .collect()
     };
     assert_eq!(formats(returned.expect("runs")), formats(&runs));
+}
+
+/// Every column of these would be too narrow for its longest word at the same
+/// width as the others.
+#[test]
+fn a_table_column_has_room_for_its_longest_word() {
+    let mut row = vec![String::from("Integration")];
+    row.extend((1..12).map(|n| n.to_string()));
+    let narrow = docling_core::Table {
+        rows: vec![row],
+        ..Default::default()
+    };
+    let row = |cells: [&str; 5]| cells.map(String::from).to_vec();
+    let inner = docling_core::Table {
+        rows: vec![row(["Configuration", "1", "2", "3", "4"])],
+        ..Default::default()
+    };
+    let outer = docling_core::Table {
+        rows: vec![vec![String::from("Beside"), String::new()]],
+        cell_blocks: Some(vec![vec![Vec::new(), vec![Node::Table(inner)]]]),
+        ..Default::default()
+    };
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Table(narrow));
+    doc.add_paragraph("Between.");
+    doc.push(Node::Table(outer));
+    for target in [Target::Odt, Target::Docx] {
+        let (_, out) = trip(target, &doc);
+        let Some(pdf) = converted(&format!("columns.{target}"), &out.bytes, "pdf", "pdf") else {
+            return;
+        };
+        let Some(lines) = pdf_lines(&pdf) else {
+            return;
+        };
+        for word in ["Integration", "Configuration"] {
+            let whole = lines.iter().any(|l| l.split(' ').any(|w| w == word));
+            assert!(whole, "{target:?} {word}: {lines:?}");
+        }
+    }
 }

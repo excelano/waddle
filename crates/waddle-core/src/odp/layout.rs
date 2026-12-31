@@ -8,6 +8,8 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
+use crate::measure::{BOLD, Font, Need, column_widths, ems, is_wide};
+
 /// A 16:9 slide, in centimeters as every length here.
 pub(super) const PAGE_WIDTH: f64 = 28.0;
 pub(super) const PAGE_HEIGHT: f64 = 15.75;
@@ -41,8 +43,6 @@ const CM_PER_POINT: f64 = 2.54 / 72.0;
 const LINE_HEIGHT: f64 = 1.17;
 /// The height of a line with East Asian text, whose fonts are taller.
 const WIDE_LINE_HEIGHT: f64 = 1.48;
-/// How much wider bold text is.
-const BOLD: f64 = 1.08;
 
 /// A paragraph as the layout sees it.
 #[derive(Debug, Clone)]
@@ -131,37 +131,19 @@ impl Content {
     }
 }
 
-/// The widths of a table's columns: room for the longest word in each, and
-/// the rest of the slide's width shared by how much more they have to say.
+/// The widths of a table's columns, for text of the size in the middle.
 pub(super) fn columns(rows: &[Vec<Vec<Line>>]) -> Vec<f64> {
     const EM: f64 = 14.0 * CM_PER_POINT;
-    const NARROWEST: f64 = 2.0;
-    const WIDEST: f64 = 30.0;
     let count = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut words = vec![NARROWEST; count];
-    let mut texts = vec![NARROWEST; count];
+    let mut needs = vec![Need::default(); count];
     for row in rows {
-        for (column, cell) in row.iter().enumerate() {
+        for (need, cell) in needs.iter_mut().zip(row) {
             for line in cell {
-                let bold = line.widening();
-                let word = line.text.split_whitespace().map(ems).fold(0.0, f64::max);
-                words[column] = words[column].max((word * bold).min(WIDEST));
-                texts[column] = texts[column].max((ems(&line.text) * bold).min(WIDEST));
+                *need = need.or(Need::of(&line.text, Font::Sans).scaled(line.widening()));
             }
         }
     }
-    let least: Vec<f64> = words.iter().map(|w| w * EM + 2.0 * CELL_SIDE).collect();
-    let total: f64 = least.iter().sum();
-    if total > WIDTH {
-        return least.iter().map(|width| WIDTH * width / total).collect();
-    }
-    let all: f64 = texts.iter().sum();
-    let share = |text: &f64| (WIDTH - total) * text / all;
-    least
-        .iter()
-        .zip(&texts)
-        .map(|(l, t)| l + share(t))
-        .collect()
+    column_widths(&needs, WIDTH, EM, 2.0 * CELL_SIDE)
 }
 
 /// A frame's place on the slide.
@@ -251,7 +233,7 @@ fn wrapped_line(text: &str, room: f64) -> usize {
     let mut lines = 1;
     let mut used = 0.0;
     for word in text.split_whitespace() {
-        let mut width = ems(word);
+        let mut width = ems(word, Font::Sans);
         let before = if used > 0.0 { SPACE } else { 0.0 };
         // Text without spaces, such as Chinese, breaks between characters.
         let breaks = word.chars().any(is_wide);
@@ -269,26 +251,6 @@ fn wrapped_line(text: &str, room: f64) -> usize {
         used = width - full * room;
     }
     lines
-}
-
-/// A text's width in ems of Liberation Sans, rounded up.
-fn ems(text: &str) -> f64 {
-    text.chars()
-        .map(|c| match c {
-            _ if is_wide(c) => 1.0,
-            'i' | 'j' | 'l' | 't' | 'f' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => {
-                0.3
-            }
-            'm' | 'M' | 'W' | '@' | '%' => 0.95,
-            _ if c.is_uppercase() => 0.72,
-            _ => 0.57,
-        })
-        .sum()
-}
-
-/// East Asian characters and emoji, which are as wide as they are high.
-fn is_wide(c: char) -> bool {
-    matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FF60}' | '\u{1F000}'..='\u{3FFFF}')
 }
 
 #[cfg(test)]

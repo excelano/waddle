@@ -1030,10 +1030,11 @@ fn text_of(target: Target, package: &Path) -> String {
 /// order than they are written in.
 const REORDERED_IN_A_PDF: &[&str] = &["ماز\u{650}رونی", "کٲش\u{64f}ر", "မြနမာဘာသာ"];
 
-/// The words of a package that its pages show less often than it has them.
+/// The words of a package that its pages show less often than it has them. The
+/// parts of a hyphenated one count alone, since a page can end between them.
 fn unseen_words(target: Target, package: &Path, pdf: &Path) -> Vec<String> {
     let shown = words(&pdf_text(pdf, "-raw"));
-    let text = spaced_words(&text_of(target, package));
+    let text = spaced_words(&text_of(target, package).replace('-', " "));
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for word in text
         .split(' ')

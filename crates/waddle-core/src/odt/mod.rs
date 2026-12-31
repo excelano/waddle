@@ -14,6 +14,7 @@ use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 use crate::inline::{self, Formulas, Run, caption_runs, collapse_spaces, is_blank, plain};
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
+use crate::measure::{TEXT_EM_IN, column_needs, column_widths};
 use crate::media::{self, PLACEHOLDER_PNG, TEXT_WIDTH_IN};
 use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
@@ -115,6 +116,8 @@ pub(super) struct Writer {
     lists: Vec<ListStyle>,
     pictures: Vec<Picture>,
     tables: usize,
+    /// The widths of table columns, each a style, in inches.
+    columns: Vec<String>,
     /// Link destinations waiting for the next paragraph with text.
     bookmarks: Vec<String>,
     bookmark_names: std::collections::HashSet<String>,
@@ -180,6 +183,12 @@ impl Writer {
     fn automatic_styles(&self) -> String {
         let mut out = String::from(FIXED_AUTOMATIC_STYLES);
         out.push_str(&span::styles_xml(&self.spans));
+        for (i, width) in self.columns.iter().enumerate() {
+            out.push_str(&format!(
+                "<style:style style:name=\"Column{}\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"{width}in\"/></style:style>\n",
+                i + 1
+            ));
+        }
         for (i, style) in self.lists.iter().enumerate() {
             out.push_str(&list::style_xml(
                 style,
@@ -414,9 +423,22 @@ impl Writer {
         }
         self.tables += 1;
         self.body.push_str(&format!(
-            "<table:table table:name=\"Table{}\" table:style-name=\"WaddleTable\">\n<table:table-column table:number-columns-repeated=\"{columns}\"/>\n",
+            "<table:table table:name=\"Table{}\" table:style-name=\"WaddleTable\">\n",
             self.tables
         ));
+        let around = self.cell_width;
+        let widths = column_widths(
+            &column_needs(table, &self.formulas),
+            around.unwrap_or(TEXT_WIDTH_IN),
+            TEXT_EM_IN,
+            CELL_SIDES_IN,
+        );
+        for &width in &widths {
+            let name = self.column_name(width);
+            self.body.push_str(&format!(
+                "<table:table-column table:style-name=\"{name}\"/>\n"
+            ));
+        }
         let cells = table.derive_cells();
         let is_header = |r: usize| {
             cells
@@ -469,10 +491,8 @@ impl Writer {
                     attrs.push_str(r#" office:value-type="string""#);
                 }
                 self.body.push_str(&format!("<table:table-cell{attrs}>"));
-                let around = self.cell_width;
-                let within = around.unwrap_or(TEXT_WIDTH_IN);
-                self.cell_width =
-                    Some(within * cell.col_span as f64 / columns as f64 - CELL_SIDES_IN);
+                let spanned = widths.iter().skip(c).take(cell.col_span);
+                self.cell_width = Some(spanned.sum::<f64>() - CELL_SIDES_IN);
                 match blocks {
                     Some(blocks) => self.nodes(blocks),
                     None => {
@@ -500,6 +520,16 @@ impl Writer {
         for note in &table.footnotes {
             self.paragraph("Text_20_body", &self.formulas.markdown(note));
         }
+    }
+
+    fn column_name(&mut self, width: f64) -> String {
+        let width = format!("{width:.3}");
+        let index = self.columns.iter().position(|w| *w == width);
+        let index = index.unwrap_or_else(|| {
+            self.columns.push(width);
+            self.columns.len() - 1
+        });
+        format!("Column{}", index + 1)
     }
 
     /// The caption, then the picture in its own paragraph. A picture without
