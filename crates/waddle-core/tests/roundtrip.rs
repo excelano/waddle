@@ -113,7 +113,11 @@ fn pdf_lines(pdf: &[u8]) -> Option<Vec<String>> {
         eprintln!("pdftotext not installed; skipping the text of a PDF");
         return None;
     }
-    let path = std::env::temp_dir().join(format!("waddle-lines-{}.pdf", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "waddle-lines-{}-{:?}.pdf",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::write(&path, pdf).expect("temp PDF");
     let out = Command::new("pdftotext")
         .arg("-layout")
@@ -1512,6 +1516,10 @@ fn a_paragraph_threaded_across_pages_is_written_once_and_unbroken() {
 /// cannot say: which furniture is a header, and what a comment is about. The
 /// comment is on the numbered ones of its two paragraphs.
 fn with_a_margin(commented: &[usize]) -> DoclingDocument {
+    read_json(margin_json(commented))
+}
+
+fn margin_json(commented: &[usize]) -> String {
     let text = |n: usize, parent: &str, layer: &str, text: &str, more: &str| {
         format!(
             r##"{{"self_ref":"#/texts/{n}","parent":{{"$ref":"{parent}"}},"children":[],"content_layer":"{layer}","label":"text","prov":[],"orig":"{text}","text":"{text}"{more}}}"##
@@ -1526,7 +1534,7 @@ fn with_a_margin(commented: &[usize]) -> DoclingDocument {
         true => r##","comments":[{"$ref":"#/groups/2"}]"##,
         false => "",
     };
-    let json = format!(
+    format!(
         r##"{{"schema_name":"DoclingDocument","version":"1.12.0","name":"t","furniture":{{"self_ref":"#/furniture","children":[],"content_layer":"furniture","name":"_root_","label":"unspecified"}},"body":{{"self_ref":"#/body","children":[{{"$ref":"#/texts/0"}},{{"$ref":"#/texts/1"}},{{"$ref":"#/groups/0"}},{{"$ref":"#/groups/1"}},{{"$ref":"#/groups/2"}}],"content_layer":"body","name":"_root_","label":"unspecified"}},"groups":[{},{},{}],"texts":[{},{},{},{},{}],"pictures":[],"tables":[],"key_value_items":[],"form_items":[],"pages":{{}}}}"##,
         group(0, "furniture", "section", "page header", 2),
         group(1, "furniture", "section", "page footer", 3),
@@ -1542,7 +1550,10 @@ fn with_a_margin(commented: &[usize]) -> DoclingDocument {
             "[author: Ann B (AB), time: 2026-01-15T12:00:00Z]: Why & how?",
             ""
         ),
-    );
+    )
+}
+
+fn read_json(json: String) -> DoclingDocument {
     DocumentConverter::new()
         .convert(SourceDocument::from_bytes(
             "t.json",
@@ -1592,6 +1603,43 @@ fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
         );
         assert!(note.ends_with("]: Why & how?"), "{note}");
         assert_fixed_point_for(target, &back);
+    }
+}
+
+/// docling's JSON has a header and a footer in its item tree and not in the
+/// node list, so the walk over the nodes never meets them.
+#[test]
+fn a_slide_and_a_sheet_report_the_header_and_the_footer() {
+    let doc = with_a_margin(&[1]);
+    for target in [Target::Odp, Target::Ods, Target::Xlsx] {
+        let (_, out) = trip(target, &doc);
+        let warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
+        for expected in [
+            "page_header: dropped, on the furniture layer",
+            "page_footer: dropped, on the furniture layer",
+        ] {
+            let count = warnings.iter().filter(|w| *w == expected).count();
+            assert_eq!(count, 1, "{target:?} {expected}: {warnings:?}");
+        }
+    }
+}
+
+/// ODT and DOCX have one header and one footer; the source here has two
+/// headers.
+#[test]
+fn a_second_header_is_reported() {
+    let doc = read_json(margin_json(&[]).replace(
+        r##""parent":{"$ref":"#/body"},"children":[{"$ref":"#/texts/4"}],"content_layer":"notes","name":"comment-0","label":"comment_section""##,
+        r##""parent":{"$ref":"#/body"},"children":[{"$ref":"#/texts/4"}],"content_layer":"furniture","name":"page header","label":"section""##,
+    ));
+    for target in [Target::Odt, Target::Docx] {
+        let (_, out) = trip(target, &doc);
+        let warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            warnings,
+            ["page_header: dropped, on the furniture layer"],
+            "{target:?}"
+        );
     }
 }
 

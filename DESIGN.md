@@ -342,9 +342,11 @@ dropped and reported.
 
 A document gets one header and one footer, the first of each. Where the source
 has several, for the first page or for even pages, docling returns them without
-saying which is which, and the rest are reported as dropped. DocLang puts no
-name on a header and does not link a comment, so from a `.dclg` or `.dclx` both
-are dropped and reported.
+saying which is which, and the rest are reported as dropped. ODP, ODS and XLSX
+have a place for neither and report every one. A header or footer that is in the
+tree alone is reported as `page_header` or `page_footer`. DocLang puts no name
+on a header and does not link a comment, so from a `.dclg` or `.dclx` both are
+dropped and reported.
 
 ### ODS
 

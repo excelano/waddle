@@ -30,6 +30,7 @@ use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 use crate::Error;
 use crate::inline::{self, Formulas, Run};
 use crate::list::{Style as ListStyle, items};
+use crate::margin::Margin;
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::track_lead;
 use crate::odt::list::{self, Step};
@@ -80,10 +81,9 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         });
     }
     let bytes = package::zip(&parts)?;
-    Ok(Output {
-        bytes,
-        warnings: writer.warnings,
-    })
+    let mut warnings = writer.warnings;
+    warnings.extend(Margin::unlisted(doc));
+    Ok(Output { bytes, warnings })
 }
 
 struct Picture {

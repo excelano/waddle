@@ -19,7 +19,8 @@ pub struct Output {
 /// One node the target could not carry as it was, named by its variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
-    /// The variant name from [`crate::node::kind`], or `slide`.
+    /// The variant name from [`crate::node::kind`], or `slide`,
+    /// `page_header` or `page_footer`.
     pub node: &'static str,
     pub reason: Reason,
 }

@@ -14,6 +14,7 @@
 use docling_core::{ContentLayer, DoclingDocument, Node, Table};
 
 use crate::inline::{Formulas, is_blank};
+use crate::margin::Margin;
 use crate::node::track_lead;
 use crate::report::{Reason, Warning};
 
@@ -36,6 +37,7 @@ pub fn collect(doc: &DoclingDocument, name_limit: usize) -> (Vec<Sheet>, Vec<War
         formulas: Formulas::of(doc),
     };
     walk.nodes(doc.nodes());
+    walk.warnings.extend(Margin::unlisted(doc));
     (walk.sheets, walk.warnings)
 }
 

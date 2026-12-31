@@ -14,7 +14,7 @@ use docling_core::tree::{ItemTree, TreeItem, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, InlineRun, Node};
 
 use crate::inline::Run;
-use crate::report::Warning;
+use crate::report::{Reason, Warning};
 
 /// A reviewer comment, taken apart from docling's one line,
 /// `[author: Name (initials), time: date]: text`.
@@ -87,16 +87,21 @@ impl Margin {
     fn from_tree(tree: &ItemTree, mut beside: Vec<&Node>) -> Margin {
         let mut margin = Margin::default();
         let mut paragraphs = HashMap::new();
+        let listed: HashSet<String> = beside.iter().map(|n| node_key(n)).collect();
         for &id in &tree.body {
             let item = &tree.items[id];
             if let TreeKind::Group { name, .. } = &item.kind
                 && item.layer == Some(ContentLayer::Furniture)
             {
-                let part = match name.as_str() {
-                    "page header" => &mut margin.header,
-                    "page footer" => &mut margin.footer,
+                let (part, kind) = match name.as_str() {
+                    "page header" => (&mut margin.header, "page_header"),
+                    "page footer" => (&mut margin.footer, "page_footer"),
                     _ => continue,
                 };
+                let keys = part_items(tree, item)
+                    .into_iter()
+                    .map(|item| node_key(&item_node(tree, item)));
+                margin.left_out.extend(unlisted(keys, &listed, kind));
                 // A document has one of each here: the first, which is the
                 // first page's where the source has several.
                 if part.is_empty() {
@@ -251,6 +256,16 @@ impl Margin {
         self.left_out.push((keys, warning));
     }
 
+    /// What a target with no place beside the body drops without meeting it in
+    /// the node list.
+    pub fn unlisted(doc: &DoclingDocument) -> impl Iterator<Item = Warning> {
+        let margin = Margin {
+            written: HashSet::new(),
+            ..Margin::of(doc)
+        };
+        margin.into_warnings()
+    }
+
     pub fn into_warnings(self) -> impl Iterator<Item = Warning> {
         let written = self.written;
         self.left_out
@@ -300,6 +315,17 @@ impl Comment {
             ..whole
         }
     }
+}
+
+/// The warning for what is in docling's item tree alone, by its keys.
+fn unlisted(
+    keys: impl Iterator<Item = String>,
+    listed: &HashSet<String>,
+    node: &'static str,
+) -> Option<(Vec<String>, Warning)> {
+    let keys: Vec<String> = keys.filter(|key| !listed.contains(key)).collect();
+    let reason = Reason::Layer(ContentLayer::Furniture.value());
+    (!keys.is_empty()).then_some((keys, Warning { node, reason }))
 }
 
 /// The paragraphs and tables under a header or footer.

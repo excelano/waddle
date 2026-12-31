@@ -53,7 +53,8 @@ waddle: 3 nodes dropped or degraded:
 ```
 
 The node names are DocLang's: `paragraph`, `list_item`, `picture`, `furniture`,
-`comment_section`, `page_furniture`, and `slide` for one of an ODP. The reasons are: `dropped, on the <layer> layer`
+`comment_section`, `page_furniture`, and beside them `slide` for one of an ODP and
+`page_header` and `page_footer`. The reasons are: `dropped, on the <layer> layer`
 for content on the furniture, notes or invisible layer; `dropped, not supported by this
 target` for a node the release has no construct for; `written as a placeholder` for a
 picture without bytes; `written without its recording` for a track whose audio or video is
