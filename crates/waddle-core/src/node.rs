@@ -93,12 +93,23 @@ mod tests {
     /// cannot say so, because the enum is `#[non_exhaustive]`.
     #[test]
     fn every_variant_upstream_has_is_named() {
-        let metadata = std::process::Command::new(env!("CARGO"))
+        let run = |command: &mut std::process::Command| {
+            let out = command
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        };
+        // Offline, cargo has the crates of this platform and no other.
+        let host = run(std::process::Command::new("rustc").args(["--print", "host-tuple"]));
+        let metadata = run(std::process::Command::new(env!("CARGO"))
             .args(["metadata", "--format-version", "1", "--offline"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
-            .unwrap();
-        let metadata = String::from_utf8(metadata.stdout).unwrap();
+            .args(["--filter-platform", host.trim()]));
         let manifest = metadata
             .split('"')
             .find(|s| s.contains("/docling-core-") && s.ends_with("/Cargo.toml"))

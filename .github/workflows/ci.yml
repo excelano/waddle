@@ -49,19 +49,24 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
-      # The two crates release in lockstep, so both move, past the `~` pin.
+      # The two crates release in lockstep, so both move, past the `~` pin. With
+      # the newest release already pinned there is nothing to probe: the `ci` job
+      # builds it.
       - name: Move docling to its newest release
         id: bump
         run: |
+          pinned=$(sed -n '/name = "docling-core"/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)
           sed -i -E 's/^(docling(-core)? = (\{ version = )?)"~[0-9.]+"/\1"2"/' Cargo.toml
           [ "$(grep -cE '^docling(-core)? = (\{ version = )?"2"' Cargo.toml)" = 2 ]
           cargo update -p docling -p docling-core
           version=$(sed -n '/name = "docling-core"/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "docling-core ${version}"
+          [ "$version" = "$pinned" ] || echo "moved=true" >> "$GITHUB_OUTPUT"
+          echo "docling-core ${pinned} pinned, ${version} newest"
 
       - name: Clippy
         id: clippy
+        if: steps.bump.outputs.moved
         continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee "${RUNNER_TEMP}/probe.log"
 
@@ -80,13 +85,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          title="docling-core ${VERSION} does not build here"
+          problem="fails the tests here"
+          [ "${{ steps.clippy.outcome }}" = success ] || problem="does not pass clippy here"
+          title="docling-core ${VERSION} ${problem}"
           open=$(gh issue list --label upstream --state open \
                    --search "in:title docling-core" --json number,title \
                    --jq '.[0].number // empty')
           body=$(printf 'The weekly probe built against docling-core %s and it failed. The pinned build is unaffected.\n\n```\n%s\n```\n\n%s\n' \
                    "$VERSION" \
-                   "$(grep -E '^(error|warning)' "${RUNNER_TEMP}/probe.log" | head -20)" \
+                   "$(grep -E '^(error|warning|test .*FAILED|thread .*panicked)' "${RUNNER_TEMP}/probe.log" | head -20)" \
                    "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$body"
