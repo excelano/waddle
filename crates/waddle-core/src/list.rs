@@ -95,6 +95,28 @@ fn number_in(marker: &str) -> Option<u64> {
     digits.rev().find(|d| !d.is_empty())?.parse().ok()
 }
 
+/// How many of the nodes from the first item on are its list: the items, and
+/// between them what stands beside the body, such as a comment on an item.
+pub fn extent(nodes: &[Node]) -> usize {
+    let beside = |node: &Node| {
+        matches!(
+            node,
+            Node::Furniture { .. }
+                | Node::CommentSection { .. }
+                | Node::Group { layer: Some(_), .. }
+        )
+    };
+    let mut extent = 0;
+    for (i, node) in nodes.iter().enumerate() {
+        if matches!(node, Node::ListItem { .. }) {
+            extent = i + 1;
+        } else if !beside(node) {
+            break;
+        }
+    }
+    extent
+}
+
 /// The items of a run of list-item nodes, off-layer and blank ones left out
 /// with a warning for the former.
 pub fn items<'a>(

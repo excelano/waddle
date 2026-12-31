@@ -372,11 +372,14 @@ impl Writer {
         let mut i = 0;
         while i < nodes.len() {
             if matches!(nodes[i], Node::ListItem { .. }) {
-                let end = nodes[i..]
+                let end = i + crate::list::extent(&nodes[i..]);
+                let (items, beside): (Vec<&Node>, Vec<&Node>) = nodes[i..end]
                     .iter()
-                    .position(|n| !matches!(n, Node::ListItem { .. }))
-                    .map_or(nodes.len(), |p| i + p);
-                self.list(&nodes[i..end]);
+                    .partition(|n| matches!(n, Node::ListItem { .. }));
+                for node in beside {
+                    self.node(node);
+                }
+                self.list(&items);
                 i = end;
             } else {
                 self.node(&nodes[i]);
@@ -403,7 +406,7 @@ impl Writer {
                 self.paragraph(None, &inline::from_script_runs(runs), true)
             }
             Node::CheckboxItem { checked, text } => self.checkbox(*checked, text),
-            Node::ListItem { .. } => self.list(std::slice::from_ref(node)),
+            Node::ListItem { .. } => self.list(&[node]),
             Node::Code { text, pretty, .. } => {
                 let code = pretty.as_deref().unwrap_or(text);
                 for line in code.lines() {

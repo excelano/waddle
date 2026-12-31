@@ -1643,6 +1643,31 @@ fn a_second_header_is_reported() {
     }
 }
 
+/// docling returns a comment on an item as a node after it.
+#[test]
+fn a_list_goes_on_past_a_comment_on_an_item() {
+    let mut doc = DoclingDocument::new("t");
+    doc.push(numbered(1, true, None, "one"));
+    doc.push(Node::Furniture {
+        layer: docling_core::ContentLayer::Notes,
+        inner: Box::new(Node::Paragraph {
+            text: "[author: Ann B (AB)]: Why?".into(),
+        }),
+    });
+    doc.push(numbered(2, false, None, "two"));
+    for target in [Target::Odt, Target::Docx] {
+        let (back, _) = trip(target, &doc);
+        let starts: Vec<bool> = text_nodes(&back)
+            .iter()
+            .filter_map(|node| match node {
+                Node::ListItem { first_in_list, .. } => Some(*first_in_list),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts, [true, false], "{target:?}");
+    }
+}
+
 fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
     Node::ListItem {
         ordered: marker.is_none(),
