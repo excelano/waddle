@@ -14,9 +14,9 @@ waddle --install-skill | --uninstall-skill
 | Flag | Effect |
 |---|---|
 | `<INPUT>` | a `.dclg`, `.dclx` or docling JSON file; `-` reads standard input |
-| `--to <FORMAT>` | `odt`, `docx`, `ods`, `odp`, `xlsx` or `pptx`, required |
+| `--to <FORMAT>` | `odt`, `docx`, `ods`, `odp`, `xlsx`, `pptx` or `pdf`, required |
 | `-o, --output <PATH>` | a file to write, or an existing directory to write into; the default is beside the input with the target's extension; required with `-` |
-| `--lang <TAG>` | the language the document is in, such as `de`, `de-DE` or `zh-Hant-TW`; without it none is declared, and an XLSX has no place for one |
+| `--lang <TAG>` | the language the document is in, such as `de`, `de-DE` or `zh-Hant-TW`; without it none is declared, except that a PDF says `en-US` and a line on stderr says so; an XLSX has no place for one |
 | `--dry-run` | print `would write PATH` and the warnings; write nothing |
 | `--strict` | refuse to write, exit 1, if any node would be dropped or degraded |
 | `--color auto\|always\|never` | color on stderr; `auto` needs a terminal and no `NO_COLOR`; `always` overrides `NO_COLOR` |
@@ -111,6 +111,13 @@ smaller text, down to 10 pt; a
 block nested in a table cell is written as its text. A slide is 16:9; a PPTX from a deck
 that docling read has that deck's size.
 
+PDF: the ODT laid out on Letter pages, or the ODP with a page for each slide when docling
+read a deck, in the fonts the machine has. Merged table cells and header rows are tagged on
+slides too. The title is the first level 1 heading, then the document's name, then the
+file's. It is PDF/UA-1 unless a warning says `no alt text, so the PDF is not PDF/UA` or
+`no installed font has <character>`, which is drawn as a box. A document with nothing in it
+is exit 1.
+
 ## The library
 
 ```rust
@@ -120,7 +127,12 @@ std::fs::write("report.odt", &out.bytes)?;
 for warning in &out.warnings { eprintln!("{warning}"); }
 ```
 
+```rust
+let options = waddle_pdf::Options { language: Some("de".parse()?), title: None };
+let out = waddle_pdf::write(&doc, &options)?;
+```
+
 `waddle_core` re-exports `docling_core`, so a caller uses the model version the crate was
 built against. `Output { bytes, warnings }`; `Warning { node, reason }` with
-`Reason::{Layer(&str), Unsupported, Placeholder, Recording, TooFull(usize)}`; `Target::{Odt, Docx, Ods, Odp, Xlsx, Pptx}` with
+`Reason::{Layer(&str), Unsupported, Placeholder, Recording, TooFull(usize), Undescribed, NoGlyph(char)}`; `Target::{Odt, Docx, Ods, Odp, Xlsx, Pptx}` with
 `extension()` and `media_type()`.

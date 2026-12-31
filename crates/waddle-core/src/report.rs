@@ -40,6 +40,10 @@ pub enum Reason {
     /// The slide with this number has more on it than fits at the smallest
     /// text size.
     TooFull(usize),
+    /// A picture in a PDF has no alt text.
+    Undescribed,
+    /// No font on the machine has this character, and a PDF shows a box.
+    NoGlyph(char),
 }
 
 impl fmt::Display for Warning {
@@ -55,6 +59,14 @@ impl fmt::Display for Warning {
                 f,
                 "{} {number}: too full, its end runs off the bottom",
                 self.node
+            ),
+            Reason::Undescribed => {
+                write!(f, "{}: no alt text, so the PDF is not PDF/UA", self.node)
+            }
+            Reason::NoGlyph(character) => write!(
+                f,
+                "{}: no installed font has {character} (U+{:04X}), so the PDF is not PDF/UA",
+                self.node, *character as u32
             ),
         }
     }

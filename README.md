@@ -1,6 +1,6 @@
 # waddle: DoclingDocument to office documents
 
-waddle writes an office document from a docling `DoclingDocument`. DocLang, a DocLang archive or docling JSON goes in; an OpenDocument or Office Open XML package comes out (ODT, DOCX, ODS, ODP, XLSX or PPTX), offline, in pure Rust, with nothing overwritten. [docling.rs](https://github.com/docling-project/docling.rs) reads Word, PowerPoint, Excel, PDF, HTML and many other formats into that model and writes Markdown, JSON, DocLang and LaTeX from it. It writes no office format. waddle is the missing direction.
+waddle writes an office document from a docling `DoclingDocument`. DocLang, a DocLang archive or docling JSON goes in; an OpenDocument or Office Open XML package comes out (ODT, DOCX, ODS, ODP, XLSX or PPTX), or a PDF, offline, in pure Rust, with nothing overwritten. [docling.rs](https://github.com/docling-project/docling.rs) reads Word, PowerPoint, Excel, PDF, HTML and many other formats into that model and writes Markdown, JSON, DocLang and LaTeX from it. It writes no office format. waddle is the missing direction.
 
 ```text
 $ waddle report.dclg --to odt
@@ -24,6 +24,10 @@ That plainness is the design. The model carries no styles, page geometry, fonts 
 
 The construct chosen for each node is the one docling.rs's own reader for that format recognizes, so a package waddle writes reads back into the document it was written from, as far as the reader allows; the design document in the repository lists where it does not.
 
+## PDF
+
+`--to pdf` writes a tagged PDF with the fonts your machine has. It is PDF/UA, the accessible kind that a screen reader can follow, when the document has what that needs. A picture without alt text, or a character no installed font has, makes an ordinary PDF instead, and waddle says which it was. `--lang` names the language the document is in; without it the PDF says English.
+
 ## Install
 
 Every install line ends with `waddle --install-skill`. That installs the [Claude Code skill](#use-it-from-claude-code) beside the binary. Drop it if you do not use Claude Code; the tool itself does not need it.
@@ -41,6 +45,8 @@ with the rest of your system:
 ## Use it from Rust
 
 The library is `waddle-core`, and it depends on `docling-core` alone: no readers, no ML, no C. Give it a `DoclingDocument` and it returns the package bytes and the warnings it raised. [Duckling](https://github.com/excelano/duckling), the desktop converter over docling.rs, calls it.
+
+`waddle-pdf` writes the PDF, with the layout engine of the [Odox](https://github.com/excelano/odox) applications.
 
 ## Use it from Claude Code
 

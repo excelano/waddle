@@ -45,6 +45,26 @@ pub use language::Language;
 pub use report::{Output, Reason, Warning};
 pub use target::Target;
 
+/// The text of the document's first level 1 heading, which is its title.
+pub fn title(doc: &DoclingDocument) -> Option<String> {
+    fn first(nodes: &[Node]) -> Option<String> {
+        nodes.iter().find_map(|node| match node {
+            Node::Heading { level: 1, text } => {
+                let runs = inline::collapse_spaces(inline::from_markdown(text));
+                let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+                Some(text.trim().to_string()).filter(|text| !text.is_empty())
+            }
+            Node::Group {
+                layer: None,
+                children,
+                ..
+            } => first(children),
+            _ => None,
+        })
+    }
+    first(doc.nodes())
+}
+
 pub fn heading_identifier(
     markdown: &str,
     taken: &mut std::collections::HashSet<String>,

@@ -19,7 +19,7 @@ asked how to get back to DOCX, which was left unanswered and marked stale.
 The practical route today is DocLang to Markdown to Pandoc, which drops the
 structure DocLang carries and adds a Haskell binary to a Rust pipeline.
 
-waddle is that missing writer: pure Rust, offline, one workspace of two
+waddle is that missing writer: pure Rust, offline, one workspace of three
 crates under `github.com/excelano`, MIT to match docling.rs.
 
 `waddle-core` is the library. It depends on `docling-core` for the model and
@@ -27,9 +27,11 @@ on nothing else that is docling's. It writes an OpenDocument or Office Open
 XML package from a `DoclingDocument` and returns the bytes. No CLI, no
 window, no ML, no reader.
 
+`waddle-pdf` writes a PDF, by laying out the package `waddle-core` writes (§11).
+
 `waddle` is the binary. It reads a DocLang file, a DocLang archive or a
 docling JSON file through docling.rs's own readers, hands the document to
-the library, and writes one package. It follows the fleet's agent-facing CLI
+the libraries, and writes one package or PDF. It follows the fleet's agent-facing CLI
 contract in `~/notes/agent_cli_conventions.md`: three exit codes, `-` for
 stdin, color only on a terminal, a first line of error text that names the
 correction. It never overwrites, and it says what it will drop before it
@@ -737,3 +739,32 @@ go into the package rather than beside the file, and Duckling's own asset
 pairing is not involved because the `DoclingDocument` it holds already
 carries them. Duckling composes docling.rs and waddle and adds no
 conversion logic of its own.
+
+## 11. PDF
+
+A document is written as ODT, a deck docling read as ODP, and `odox-pdf`, the
+export of the Odox applications, lays that package out and tags it. The model
+has no page geometry and neither writer invents one, so the page is the
+package's: Letter, or the 16:9 slide. A page of the PDF can end elsewhere than
+the same ODT's in Writer.
+
+**A slide's tables differ from the ODP.** Docling's ODP reader returns no merged
+cell, so `odp::write` repeats the text in every cell it covers. The PDF is read by
+people, and `odp::write_for_layout` writes the merged cell and marks the header
+rows.
+
+**The file says PDF/UA-1 only when it conforms.** A picture without alt text and
+a character no installed font has each make an ordinary tagged PDF and a warning;
+the picture stays a Figure, where a checker finds it, and is never marked as
+decoration. `--strict` refuses either. PDF/UA has to name a language and the
+model has none, so the PDF says `en-US` unless the caller names one, and the
+binary says on stderr that it did. That note is no warning, and `--strict`
+does not refuse for it. The title is the first level 1 heading, then the
+document's name, then the one the caller gives.
+
+`waddle-pdf` and the binary need the Rust `odox-pdf` does, which is newer than
+`waddle-core`'s floor. The fonts are read from the machine, so `waddle-pdf` is
+not for the browser, where `waddle-core` alone goes.
+
+The corpus test lays out every document, looks for each word of the package on
+the pages with `pdftotext`, and asks veraPDF about every PDF that says PDF/UA-1.

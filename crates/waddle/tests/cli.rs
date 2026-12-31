@@ -105,8 +105,9 @@ fn a_missing_file_is_exit_1_and_a_bad_format_exit_2() {
     let out = waddle(&["nowhere.dclg", "--to", "odt"], None);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).starts_with("waddle: cannot read nowhere.dclg"));
-    let out = waddle(&["nowhere.dclg", "--to", "pdf"], None);
+    let out = waddle(&["nowhere.dclg", "--to", "rtf"], None);
     assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("xlsx, pptx or pdf"));
     let out = waddle(&["-", "--to", "odt"], Some(b"<doclang/>"));
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("-o is required"));
@@ -390,6 +391,59 @@ fn doclings_json_is_read() {
     std::fs::write(&path, json).unwrap();
     let out = waddle(&[path.to_str().unwrap(), "--to", "odt"], None);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_pdf_says_what_keeps_it_from_pdf_ua_and_strict_refuses_it() {
+    let dir = scratch("pdf");
+    let path = dir.join("ducks.json");
+    std::fs::write(&path, document().export_to_json()).unwrap();
+    let input = path.to_str().unwrap();
+    let pdf = dir.join("ducks.pdf");
+
+    let out = waddle(&[input, "--to", "pdf", "--strict"], None);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(!pdf.exists());
+
+    let out = waddle(&[input, "--to", "pdf"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(text(&out.stdout).trim(), pdf.to_str().unwrap());
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    assert!(stderr.contains("picture: no alt text"), "{stderr}");
+    assert!(stderr.contains("en-US"), "{stderr}");
+
+    let out = waddle(&[input, "--to", "pdf", "--lang", "de"], None);
+    assert!(!text(&out.stderr).contains("en-US"));
+    let out = waddle(
+        &[
+            input,
+            "--to",
+            "pdf",
+            "-o",
+            dir.join("a.odt").to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}
+
+/// The language that is assumed is a note, and no reason to refuse.
+#[test]
+fn a_whole_document_is_a_pdf_under_strict() {
+    let dir = scratch("pdf-strict");
+    let mut doc = DoclingDocument::new("t");
+    doc.add_paragraph("A duck.");
+    let path = dir.join("duck.json");
+    std::fs::write(&path, doc.export_to_json()).unwrap();
+    let out = waddle(&[path.to_str().unwrap(), "--to", "pdf", "--strict"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("--lang"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(dir.join("duck.pdf").is_file());
 }
 
 #[test]

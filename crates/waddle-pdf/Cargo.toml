@@ -1,0 +1,22 @@
+[package]
+name = "waddle-pdf"
+description = "Write a tagged PDF, PDF/UA where the document allows it, from a docling DoclingDocument"
+readme = "../../README.md"
+keywords = ["docling", "doclang", "pdf", "pdf-ua", "accessibility"]
+categories = ["text-processing", "accessibility"]
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+# odox-pdf's floor.
+rust-version = "1.95"
+
+[dependencies]
+waddle-core.workspace = true
+odox-core.workspace = true
+odox-pdf.workspace = true
+
+[dev-dependencies]
+docling.workspace = true
+zip.workspace = true

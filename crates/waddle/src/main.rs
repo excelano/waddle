@@ -13,6 +13,7 @@
 #![deny(unsafe_code)]
 
 mod assets;
+mod format;
 mod input;
 mod output;
 mod skill;
@@ -23,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
+use format::Format;
 use waddle_core::{Language, Target, docx, odp, ods, odt, pptx, xlsx};
 
 const EXIT_CODES: &str = "\
@@ -32,7 +34,7 @@ Exit codes:
   1  the input could not be read, or under --strict could not be represented
   2  the command line was wrong";
 
-/// Write an ODT, DOCX, ODS, ODP, XLSX or PPTX from a DocLang or docling JSON document.
+/// Write an ODT, DOCX, ODS, ODP, XLSX, PPTX or PDF from a DocLang or docling JSON document.
 #[derive(Parser, Debug)]
 #[command(version = skill::version(), about, after_help = EXIT_CODES)]
 struct Cli {
@@ -40,9 +42,9 @@ struct Cli {
     #[arg(required_unless_present_any = ["install_skill", "uninstall_skill"])]
     input: Option<PathBuf>,
 
-    /// Output format: odt, docx, ods, odp, xlsx or pptx
+    /// Output format: odt, docx, ods, odp, xlsx, pptx or pdf
     #[arg(long, value_name = "FORMAT", required_unless_present_any = ["install_skill", "uninstall_skill"])]
-    to: Option<Target>,
+    to: Option<Format>,
 
     /// Install the Claude Code skill for waddle under ~/.claude/skills and exit
     #[arg(long, exclusive = true)]
@@ -56,7 +58,7 @@ struct Cli {
     #[arg(short, long, value_name = "PATH")]
     output: Option<PathBuf>,
 
-    /// The document's language, such as de or de-DE; without it none is declared
+    /// The document's language, such as de or de-DE; without it none is declared, except that a PDF is en-US
     #[arg(long, value_name = "TAG")]
     lang: Option<Language>,
 
@@ -145,7 +147,7 @@ impl Report {
 }
 
 fn run(cli: &Cli) -> Result<(), Failure> {
-    let (Some(input_arg), Some(target)) = (&cli.input, cli.to) else {
+    let (Some(input_arg), Some(format)) = (&cli.input, cli.to) else {
         return Err(Failure::Usage(
             "an input and --to are required to write a document".to_string(),
         ));
@@ -161,20 +163,36 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         report.add(problem);
     }
     let language = cli.lang.as_ref();
-    let out = match target {
-        Target::Odt => odt::write_in(&doc, language),
-        Target::Docx => docx::write_in(&doc, language),
-        Target::Ods => ods::write_in(&doc, language),
-        Target::Odp => odp::write_in(&doc, language),
-        Target::Xlsx => xlsx::write(&doc),
-        Target::Pptx => pptx::write_in(&doc, language),
+    let out = match format {
+        Format::Package(target) => match target {
+            Target::Odt => odt::write_in(&doc, language),
+            Target::Docx => docx::write_in(&doc, language),
+            Target::Ods => ods::write_in(&doc, language),
+            Target::Odp => odp::write_in(&doc, language),
+            Target::Xlsx => xlsx::write(&doc),
+            Target::Pptx => pptx::write_in(&doc, language),
+        }
+        .map_err(|e| e.to_string()),
+        Format::Pdf => {
+            if language.is_none() {
+                eprintln!(
+                    "waddle: the PDF says it is in {}; --lang names another language",
+                    waddle_pdf::ASSUMED_LANGUAGE
+                );
+            }
+            let options = waddle_pdf::Options {
+                language: cli.lang.clone(),
+                title: Some(input.name.clone()),
+            };
+            waddle_pdf::write(&doc, &options).map_err(|e| e.to_string())
+        }
     }
-    .map_err(|e| Failure::Input(e.to_string()))?;
+    .map_err(Failure::Input)?;
     for warning in &out.warnings {
         report.add(warning.to_string());
     }
     let input_path: Option<&Path> = (!from_stdin).then_some(input_arg.as_path());
-    let destination = output::destination(input_path, &input.name, cli.output.as_deref(), target)
+    let destination = output::destination(input_path, &input.name, cli.output.as_deref(), format)
         .map_err(Failure::Usage)?;
     let destination = output::available(&destination);
 

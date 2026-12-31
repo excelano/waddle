@@ -1,16 +1,17 @@
 ---
 name: waddle
 description: >-
-  Write an ODT, DOCX, ODS, ODP, XLSX or PPTX from a document docling.rs has already read, with
-  `waddle`. Match on the situation rather than the verb: "turn this DocLang back into Word", "I have docling
-  JSON and need a .docx", "Duckling gave me a .dclg, I need something I can send", "get this
-  into LibreOffice", "convert the docling output to an office document". Input is bare
-  DocLang (`.dclg`), a DocLang archive (`.dclx`) or docling's JSON export; output is one
-  OpenDocument or Office Open XML package (ODT, DOCX, ODS, ODP, XLSX or PPTX), plain and well
-  structured, never overwriting a file.
-  Not for reading office documents into a model (docling.rs, or Duckling on the desktop),
-  not for editing an existing .docx, and not for reproducing how a source document looked:
-  the model carries no styles or layout, and waddle writes a stock look on purpose.
+  Write an ODT, DOCX, ODS, ODP, XLSX, PPTX or PDF from a document docling.rs has already
+  read, with `waddle`. Match on the situation rather than the verb: "turn this DocLang
+  back into Word", "I have docling JSON and need a .docx", "Duckling gave me a .dclg, I
+  need something I can send", "get this into LibreOffice", "convert the docling output
+  to an office document", "make an accessible PDF of this". Input is bare DocLang
+  (`.dclg`), a DocLang archive (`.dclx`) or docling's JSON export; output is one
+  OpenDocument or Office Open XML package (ODT, DOCX, ODS, ODP, XLSX or PPTX) or one
+  tagged PDF, plain and well structured, never overwriting a file. Not for reading
+  office documents into a model (docling.rs, or Duckling on the desktop), not for
+  editing an existing .docx, and not for reproducing how a source document looked: the
+  model carries no styles or layout, and waddle writes a stock look on purpose.
 ---
 
 # waddle — a DoclingDocument to an office package
@@ -84,6 +85,14 @@ A checkbox is a real content control in DOCX and a `☐`/`☑` prefix in ODT. Co
 monospace block in both. Captions go before their table or picture. Numbered lists start
 where the document says they start. The full list of what each target keeps is in the
 repository's `DESIGN.md`.
+
+## PDF
+
+`--to pdf` writes PDF/UA-1, which a screen reader can follow, and the file says so only when
+it conforms. `picture: no alt text, so the PDF is not PDF/UA` and `text: no installed font
+has …` mean an ordinary PDF was written; if the user needs PDF/UA, use `--strict`, and give
+the pictures descriptions in the source. Always pass `--lang` when you know the language:
+without it the PDF says `en-US`, which makes a screen reader mispronounce anything else.
 
 ## Under --strict
 
