@@ -237,7 +237,10 @@ impl Walk {
                     .join(" ")
             })
             .filter(|c| !c.is_empty())
-            .map(|c| c.chars().take(self.name_limit).collect::<String>())
+            .map(|c| {
+                let name: String = c.chars().take(self.name_limit).collect();
+                name.trim_end().to_string()
+            })
             .unwrap_or_else(|| format!("Sheet{}", self.sheets.len() + 1));
         let taken = |n: &String| self.sheets.iter().any(|s| &s.name == n);
         let mut name = base.clone();

@@ -1711,6 +1711,23 @@ fn a_comment_on_an_item_with_formatting_stays_on_it() {
     assert!(item.contains("<office:annotation>"), "{odt}");
 }
 
+/// Excel's 31 characters can end after a space, which a reader trims.
+#[test]
+fn a_shortened_sheet_name_does_not_end_in_a_space() {
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![vec!["a".into()]],
+        caption: Some("Table 1 Multi-run caption text and more".into()),
+        ..Default::default()
+    }));
+    let out = trip(Target::Xlsx, &doc).1;
+    let workbook = package_part(&out.bytes, "xl/workbook.xml");
+    assert!(
+        workbook.contains(r#"name="Table 1 Multi-run caption text""#),
+        "{workbook}"
+    );
+}
+
 fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
     Node::ListItem {
         ordered: marker.is_none(),
