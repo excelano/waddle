@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::mem;
 
 use docling_core::tree::TreeKind;
-use docling_core::{ContentLayer, DoclingDocument, Node, PictureDescription, PictureImage, Table};
+use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::inline::{self, Formulas, Run};
 use crate::list::{Item, items};
@@ -296,10 +296,7 @@ impl Walk {
                 ..
             } => {
                 self.caption(caption.as_deref(), caption_href.as_deref());
-                let alt = description
-                    .as_ref()
-                    .filter(|d| d.provenance == PictureDescription::ALT_TEXT)
-                    .map(|d| d.text.clone());
+                let alt = media::alt_text(description.as_ref()).map(str::to_string);
                 self.picture(image.clone(), alt);
             }
             // A table of keys and values in every other target, and the thing

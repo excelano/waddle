@@ -592,10 +592,10 @@ fn package_part(bytes: &[u8], name: &str) -> String {
     part
 }
 
-/// An author's alt text is the `descr` the DOCX reader reads it from; a
-/// description with any other provenance is not written as one.
+/// The reader of each format returns an author's alt text; a description with
+/// any other provenance is not written as one.
 #[test]
-fn docx_keeps_a_pictures_alt_text_and_only_that() {
+fn a_pictures_alt_text_comes_back_and_only_that() {
     let picture = |description| Node::Picture {
         caption: None,
         caption_href: None,
@@ -605,28 +605,36 @@ fn docx_keeps_a_pictures_alt_text_and_only_that() {
         caption_parent: CaptionParent::Body,
         caption_location: None,
     };
+    let alt = PictureDescription::alt_text("a \"grey\" box < 2 cm & flat");
     let mut doc = DoclingDocument::new("t");
-    doc.push(picture(Some(PictureDescription::alt_text("a grey box"))));
+    doc.push(picture(Some(alt.clone())));
     doc.push(picture(Some(PictureDescription {
         text: "read off the pixels".into(),
         provenance: "ocr".into(),
     })));
-    let (back, _) = docx_trip(&doc);
-    let descriptions: Vec<Option<PictureDescription>> = back
-        .nodes()
-        .iter()
-        .map(|node| match node {
-            Node::Picture { description, .. } => description.clone(),
-            other => panic!(
-                "{} where a picture was written",
-                waddle_core::node::kind(other)
-            ),
-        })
-        .collect();
-    assert_eq!(
-        descriptions,
-        vec![Some(PictureDescription::alt_text("a grey box")), None]
-    );
+    for target in [Target::Odt, Target::Docx, Target::Odp, Target::Pptx] {
+        let (back, _) = trip(target, &doc);
+        let descriptions: Vec<Option<PictureDescription>> = on_slides(back.nodes())
+            .iter()
+            .filter_map(|node| match node {
+                Node::Picture { description, .. } => Some(description.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(descriptions, [Some(alt.clone()), None], "{target:?}");
+        // The ODF reader has it as text of the picture's paragraph as well.
+        let paragraphs = back
+            .nodes()
+            .iter()
+            .filter(|node| matches!(node, Node::Paragraph { .. }))
+            .count();
+        assert_eq!(
+            paragraphs,
+            usize::from(target == Target::Odt),
+            "{target:?}: {:?}",
+            back.nodes()
+        );
+    }
 }
 
 fn list_item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {

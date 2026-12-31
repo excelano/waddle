@@ -146,7 +146,7 @@ impl Writer {
                     )
                 }
                 (Frame::Table(grid), Content::Table { columns, .. }) => self.table(grid, columns),
-                (Frame::Picture { image, .. }, _) => self.picture(image.as_ref()),
+                (Frame::Picture { image, alt }, _) => self.picture(image.as_ref(), alt.as_deref()),
                 (Frame::Table(_), _) => continue,
             };
             self.frame("", *place, &inside);
@@ -311,16 +311,17 @@ impl Writer {
         xml
     }
 
-    fn picture(&mut self, image: Option<&PictureImage>) -> String {
+    fn picture(&mut self, image: Option<&PictureImage>, alt: Option<&str>) -> String {
         let (media_type, bytes) = image.map_or(("image/png", PLACEHOLDER_PNG), |image| {
             (image.mimetype.as_str(), image.data.as_slice())
         });
         let index = self.pictures.len() + 1;
         let name = format!("Pictures/image{index}.{}", media::extension(media_type));
         let xml = format!(
-            "<draw:image xlink:href=\"{}\" draw:mime-type=\"{}\"/>",
+            "<draw:image xlink:href=\"{}\" draw:mime-type=\"{}\"/>{}",
             xml::attr(&name),
-            xml::attr(media_type)
+            xml::attr(media_type),
+            media::svg_title(alt)
         );
         self.pictures.push(Picture {
             name,

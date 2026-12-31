@@ -292,8 +292,14 @@ impl Writer {
                 caption,
                 caption_href,
                 image,
+                description,
                 ..
-            } => self.picture(caption.as_deref(), caption_href.as_deref(), image.as_ref()),
+            } => self.picture(
+                caption.as_deref(),
+                caption_href.as_deref(),
+                image.as_ref(),
+                media::alt_text(description.as_ref()),
+            ),
             Node::Formula { latex, orig, .. } => {
                 let source = if latex.is_empty() { orig } else { latex };
                 self.paragraph("Preformatted_20_Text", &[plain(source)]);
@@ -313,7 +319,7 @@ impl Writer {
             Node::Chart { table, caption, .. } if !table.rows.is_empty() => {
                 self.table(table, caption.as_deref())
             }
-            Node::Chart { caption, .. } => self.picture(caption.as_deref(), None, None),
+            Node::Chart { caption, .. } => self.picture(caption.as_deref(), None, None, None),
             Node::FieldRegion { items } => {
                 let rows = items
                     .iter()
@@ -542,6 +548,7 @@ impl Writer {
         caption: Option<&str>,
         caption_href: Option<&str>,
         image: Option<&PictureImage>,
+        alt: Option<&str>,
     ) {
         if let Some(caption) = caption {
             self.paragraph("Caption", &caption_runs(caption, caption_href));
@@ -565,9 +572,10 @@ impl Writer {
             bytes: bytes.to_vec(),
         });
         self.body.push_str(&format!(
-            "<text:p text:style-name=\"Text_20_body\"><draw:frame draw:name=\"Image{index}\" text:anchor-type=\"as-char\" svg:width=\"{width_in:.3}in\" svg:height=\"{height_in:.3}in\" draw:z-index=\"0\"><draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" draw:mime-type=\"{}\"/></draw:frame></text:p>\n",
+            "<text:p text:style-name=\"Text_20_body\"><draw:frame draw:name=\"Image{index}\" text:anchor-type=\"as-char\" svg:width=\"{width_in:.3}in\" svg:height=\"{height_in:.3}in\" draw:z-index=\"0\"><draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" draw:mime-type=\"{}\"/>{}</draw:frame></text:p>\n",
             xml::attr(&name),
-            xml::attr(media_type)
+            xml::attr(media_type),
+            media::svg_title(alt)
         ));
     }
 

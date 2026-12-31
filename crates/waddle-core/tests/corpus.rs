@@ -410,6 +410,27 @@ fn comments_on_formats_in_odt(target: Target, name: &str) -> bool {
     target == Target::Odt && COMMENTS_ON_FORMATS_IN_ODT.contains(&name)
 }
 
+/// The corpus documents with alt text on a picture, which the ODF reader also
+/// returns as text of the paragraph the picture is in, so the next trip writes
+/// it as text. DESIGN.md §6.
+const ALT_TEXT_IN_ODT: &[&str] = &[
+    "docx_grouped_images.docx",
+    "docx_rich_cells.docx",
+    "pandoc_images.docx",
+    "pandoc_picture_alt_dim.docx",
+    "pandoc_picture_alt_dim.odt",
+    "powerpoint_with_image.pptx",
+    "test_emf_docx.docx",
+    "text_document_03.odt",
+    "word_sample.docx",
+    "xlsx_08_one_cell_anchor.xlsx",
+    "xlsx_emf.xlsx",
+];
+
+fn alt_text_in_odt(target: Target, name: &str) -> bool {
+    target == Target::Odt && ALT_TEXT_IN_ODT.contains(&name)
+}
+
 /// Whether every picture with data returns with data: in DOCX, only when the
 /// writer draws a PNG for each SVG.
 fn svg_comes_back(target: Target) -> bool {
@@ -862,6 +883,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         && !ampersand_links_in_docx(target, &name)
         && !nested_item_alone_in_docx(target, &name)
         && !comments_on_formats_in_odt(target, &name)
+        && !alt_text_in_odt(target, &name)
         && !entity_in_a_cell_in_pptx(target, &name)
     {
         let first = again

@@ -10,7 +10,7 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
-use docling_core::{ContentLayer, DoclingDocument, Node, PictureDescription, PictureImage, Table};
+use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 use std::borrow::Cow;
 
 use crate::Error;
@@ -420,20 +420,12 @@ impl Writer {
                 image,
                 description,
                 ..
-            } => {
-                // Only an author's alt text: a description some enrichment
-                // wrote would come back claiming to be one.
-                let alt = description
-                    .as_ref()
-                    .filter(|d| d.provenance == PictureDescription::ALT_TEXT)
-                    .map(|d| d.text.as_str());
-                self.picture(
-                    caption.as_deref(),
-                    caption_href.as_deref(),
-                    image.as_ref(),
-                    alt,
-                )
-            }
+            } => self.picture(
+                caption.as_deref(),
+                caption_href.as_deref(),
+                image.as_ref(),
+                media::alt_text(description.as_ref()),
+            ),
             Node::Formula { latex, orig, .. } => {
                 let source = if latex.is_empty() { orig } else { latex };
                 self.paragraph(Some("SourceCode"), &[plain(source)], false);

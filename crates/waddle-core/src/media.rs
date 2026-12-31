@@ -4,7 +4,8 @@
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
 
-use docling_core::PictureImage;
+use crate::xml;
+use docling_core::{PictureDescription, PictureImage};
 
 /// A 16 by 12 light grey PNG, written where a picture arrives without
 /// bytes. A frame with no image part reads back as nothing in either
@@ -171,4 +172,19 @@ pub fn extension(media_type: &str) -> &'static str {
         "image/svg+xml" => "svg",
         _ => "bin",
     }
+}
+/// An author's alt text. A description some enrichment wrote is left out: it
+/// would come back claiming to be one.
+pub fn alt_text(description: Option<&PictureDescription>) -> Option<&str> {
+    description
+        .filter(|d| d.provenance == PictureDescription::ALT_TEXT)
+        .map(|d| d.text.as_str())
+}
+
+/// The element of a `draw:frame` that the ODF reader takes alt text from,
+/// which goes after the frame's content.
+pub fn svg_title(alt: Option<&str>) -> String {
+    alt.map_or_else(String::new, |alt| {
+        format!("<svg:title>{}</svg:title>", xml::text(alt))
+    })
 }
