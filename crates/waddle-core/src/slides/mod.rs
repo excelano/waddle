@@ -514,6 +514,11 @@ impl Walk {
     }
 }
 
+/// Whether docling read the document from a presentation.
+pub fn is_deck(doc: &DoclingDocument) -> bool {
+    hidden_slides(doc).is_some()
+}
+
 /// The slides PowerPoint does not show, by number, in a deck that docling
 /// read; `None` for any other document.
 fn hidden_slides(doc: &DoclingDocument) -> Option<HashSet<usize>> {

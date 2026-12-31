@@ -17,7 +17,6 @@ use std::mem;
 
 use docling_core::{DoclingDocument, PictureImage};
 
-use crate::Error;
 use crate::inline::Run;
 use crate::list::{Item, Style as ListStyle};
 use crate::media::{self, PLACEHOLDER_PNG};
@@ -26,21 +25,58 @@ use crate::odt::span::{self, Span};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::slides::layout::{self, CELL_EDGE, CELL_SIDE, Content, PAGE_HEIGHT, Place};
-use crate::slides::{Block, Deck, Frame, Grid, Slide};
+use crate::slides::{self, Block, Deck, Frame, Grid, Slide};
 use crate::target::Target;
 use crate::xml;
+use crate::{Error, Language};
 
 const STYLES: &str = include_str!("styles.xml");
 
 /// Write `doc` as an ODP package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
+    write_in(doc, None)
+}
+
+/// The same, with the language the document is in where the caller knows it.
+pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
+    build(doc, language, false)
+}
+
+/// The same for a program that lays the slides out: a table's merged cells are
+/// one cell and its header is marked, neither of which the ODP reader returns.
+pub fn write_for_layout(doc: &DoclingDocument) -> Result<Output, Error> {
+    build(doc, None, true)
+}
+
+/// Whether docling read the document from a presentation, whose slides it has.
+pub fn is_deck(doc: &DoclingDocument) -> bool {
+    slides::is_deck(doc)
+}
+
+fn build(
+    doc: &DoclingDocument,
+    language: Option<&Language>,
+    whole_tables: bool,
+) -> Result<Output, Error> {
     let deck = Deck::of(doc);
     let mut writer = Writer {
         warnings: deck.warnings,
+        whole_tables,
         ..Writer::default()
     };
     writer.slides(&deck.slides);
     let content = writer.content();
+    let styles = language.map_or_else(
+        || STYLES.to_string(),
+        |language| {
+            let style = language.odf_default_style("graphic");
+            STYLES.replacen(
+                "<office:styles>",
+                &format!("<office:styles>\n    {style}"),
+                1,
+            )
+        },
+    );
     let manifest = writer.manifest();
     let mut parts = vec![
         Part {
@@ -55,7 +91,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         },
         Part {
             name: "styles.xml",
-            bytes: STYLES.as_bytes(),
+            bytes: styles.as_bytes(),
             stored: false,
         },
         Part {
@@ -97,6 +133,8 @@ enum Style {
 #[derive(Default)]
 struct Writer {
     pages: String,
+    /// Whether tables have their merged cells and headers.
+    whole_tables: bool,
     styles: String,
     /// The number of the slide being written.
     slide: usize,
@@ -275,10 +313,23 @@ impl Writer {
             } else {
                 ("Cell", Style::Text)
             };
+            if self.whole_tables && r == 0 && grid.header_rows > 0 {
+                self.body.push_str("<table:table-header-rows>\n");
+            }
             self.body.push_str("<table:table-row>");
             for cell in row {
+                if self.whole_tables && (cell.under || cell.after) {
+                    self.body.push_str("<table:covered-table-cell/>");
+                    continue;
+                }
+                let mut spans = String::new();
+                for (count, name) in [(cell.columns, "columns"), (cell.rows, "rows")] {
+                    if self.whole_tables && count > 1 {
+                        spans.push_str(&format!(" table:number-{name}-spanned=\"{count}\""));
+                    }
+                }
                 self.body.push_str(&format!(
-                    "<table:table-cell table:style-name=\"{cell_style}{}\">",
+                    "<table:table-cell table:style-name=\"{cell_style}{}\"{spans}>",
                     self.slide
                 ));
                 self.blocks(&cell.blocks, text_style);
@@ -294,6 +345,9 @@ impl Writer {
                 self.body.push_str("</table:table-cell>");
             }
             self.body.push_str("</table:table-row>\n");
+            if self.whole_tables && r + 1 == grid.header_rows {
+                self.body.push_str("</table:table-header-rows>\n");
+            }
         }
         let mut xml = String::from("<table:table>\n");
         for width in columns {
@@ -388,6 +442,46 @@ mod tests {
     use super::*;
     use docling_core::CaptionParent;
     use docling_core::{Node, Table};
+
+    #[test]
+    fn a_table_for_layout_has_merged_cells_and_a_header() {
+        let mut table = Table {
+            rows: vec![
+                vec!["wide".into(), "wide".into()],
+                vec!["tall".into(), "one".into()],
+                vec!["tall".into(), "two".into()],
+            ],
+            ..Default::default()
+        };
+        table.structure = Some(docling_core::TableStructure {
+            header_row: vec![true, false, false],
+            col_continuation: vec![vec![false, true], vec![false; 2], vec![false; 2]],
+            row_continuation: vec![vec![false; 2], vec![false; 2], vec![true, false]],
+            ..Default::default()
+        });
+        let mut doc = DoclingDocument::new("t");
+        doc.push(Node::Table(table));
+        let part = |out: Output| {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(out.bytes)).unwrap();
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name("content.xml").unwrap(), &mut xml)
+                .unwrap();
+            xml
+        };
+        let read = part(write(&doc).unwrap());
+        assert_eq!(read.matches("wide</text:p>").count(), 2);
+        assert!(!read.contains("-spanned") && !read.contains("table-header-rows"));
+
+        let laid = part(write_for_layout(&doc).unwrap());
+        assert_eq!(laid.matches("wide</text:p>").count(), 1);
+        assert_eq!(laid.matches("tall</text:p>").count(), 1);
+        assert!(laid.contains(" table:number-columns-spanned=\"2\""));
+        assert!(laid.contains(" table:number-rows-spanned=\"2\""));
+        assert_eq!(laid.matches("<table:covered-table-cell/>").count(), 2);
+        let header = laid.split("<table:table-header-rows>").nth(1).unwrap();
+        let header = header.split("</table:table-header-rows>").next().unwrap();
+        assert!(header.contains("wide") && !header.contains("tall"));
+    }
 
     fn content_of(doc: &DoclingDocument) -> String {
         let mut writer = Writer::default();

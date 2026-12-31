@@ -618,6 +618,45 @@ fn no_package_claims_a_language() {
     }
 }
 
+#[test]
+fn a_package_declares_the_language_it_is_given() {
+    let language: waddle_core::Language = "de-AT".parse().unwrap();
+    let mut doc = DoclingDocument::new("t");
+    doc.push(paragraph("Ein Satz."));
+    let language = Some(&language);
+    let odf = "fo:language=\"de\" fo:country=\"AT\"";
+    for (out, part, declared) in [
+        (
+            waddle_core::odt::write_in(&doc, language),
+            "styles.xml",
+            odf,
+        ),
+        (
+            waddle_core::ods::write_in(&doc, language),
+            "styles.xml",
+            odf,
+        ),
+        (
+            waddle_core::odp::write_in(&doc, language),
+            "styles.xml",
+            odf,
+        ),
+        (
+            waddle_core::docx::write_in(&doc, language),
+            "word/styles.xml",
+            "<w:lang w:val=\"de-AT\" w:eastAsia=\"de-AT\" w:bidi=\"de-AT\"/>",
+        ),
+        (
+            waddle_core::pptx::write_in(&doc, language),
+            "ppt/slides/slide1.xml",
+            " lang=\"de-AT\"",
+        ),
+    ] {
+        let xml = package_part(&out.unwrap().bytes, part);
+        assert!(xml.contains(declared), "{declared} in {part}");
+    }
+}
+
 /// The reader of each format returns an author's alt text; a description with
 /// any other provenance is not written as one.
 #[test]

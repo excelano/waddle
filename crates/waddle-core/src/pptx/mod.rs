@@ -15,7 +15,6 @@ mod parts;
 
 use docling_core::{DoclingDocument, PictureImage};
 
-use crate::Error;
 use crate::inline::{Position, Run, is_blank, merge_adjacent, outside_links};
 use crate::list::{Count, Item, Level};
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
@@ -24,6 +23,7 @@ use crate::report::{Output, Reason, Warning};
 use crate::slides::layout::{self, CELL_EDGE, CELL_SIDE, Content, Line, PAGE_WIDTH, Place};
 use crate::slides::{Block, Cell, Deck, Frame, Grid, Size, Slide, item_line, lines};
 use crate::xml;
+use crate::{Error, Language};
 
 /// PowerPoint's own 16:9 slide, in English Metric Units.
 const WIDESCREEN: Size = (12_192_000.0, 6_858_000.0);
@@ -35,11 +35,17 @@ const MAX_START: u64 = 32_767;
 
 /// Write `doc` as a PPTX package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
+    write_in(doc, None)
+}
+
+/// The same, with the language the document is in where the caller knows it.
+pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
     let deck = Deck::of(doc);
     let size = deck.size.unwrap_or(WIDESCREEN);
     let mut writer = Writer {
         unit: size.0 / (PAGE_WIDTH * EMU_PER_CM),
         page_height: PAGE_WIDTH * size.1 / size.0,
+        language: language.map(Language::to_string),
         media: Vec::new(),
         warnings: deck.warnings,
     };
@@ -119,6 +125,7 @@ struct Writer {
     unit: f64,
     /// The slide's height in the layout's centimeters.
     page_height: f64,
+    language: Option<String>,
     media: Vec<Media>,
     warnings: Vec<Warning>,
 }
@@ -130,6 +137,8 @@ struct Shapes {
     rels: Vec<Rel>,
     /// How many shapes there are, for their ids.
     count: usize,
+    /// The language its text is declared to be in.
+    language: Option<String>,
 }
 
 /// How the text of a frame looks.
@@ -148,7 +157,10 @@ impl Writer {
 
     fn slide(&mut self, number: usize, slide: &Slide) -> SlidePart {
         let (layout, contents) = slide.layout(self.page_height, self.unit);
-        let mut shapes = Shapes::default();
+        let mut shapes = Shapes {
+            language: self.language.clone(),
+            ..Shapes::default()
+        };
         if let Some(title) = slide.title.as_ref().filter(|t| !is_blank(t)) {
             let style = self.style(layout.title_size, true);
             let text = shapes.paragraph(title, "", style);
@@ -505,7 +517,11 @@ impl Shapes {
     }
 
     fn properties(&mut self, run: &Run, style: Style) -> String {
-        let mut out = format!("<a:rPr sz=\"{}\"", style.points(1.0));
+        let mut out = String::from("<a:rPr");
+        if let Some(language) = &self.language {
+            out.push_str(&format!(" lang=\"{language}\""));
+        }
+        out.push_str(&format!(" sz=\"{}\"", style.points(1.0)));
         if run.bold || style.bold {
             out.push_str(" b=\"1\"");
         }

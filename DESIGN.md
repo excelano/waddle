@@ -647,8 +647,10 @@ without `svg-fallback`, the DOCX writer embeds the SVG alone and the reader
 returns a picture without data; written again, that is the placeholder, so the
 corpus test compares a DOCX placeholder as no data.
 
-The model has no language, so no package declares one, and the application that
-opens it uses its own.
+The model has no language, so a package declares one only where the caller names
+it, with `--lang` or `write_in`, and otherwise the application that opens it uses
+its own. ODF has it in the default style, DOCX in the default run properties and
+PPTX on each run. XLSX has no place for it.
 
 A picture's alt text returns from an ODT twice: on the picture, and as text of
 the paragraph the picture is in, which is how docling's ODF reader reads any ODT.

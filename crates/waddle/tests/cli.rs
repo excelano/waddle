@@ -393,6 +393,29 @@ fn doclings_json_is_read() {
 }
 
 #[test]
+fn the_language_given_is_declared_and_a_bad_one_is_exit_2() {
+    let dir = scratch("lang");
+    let input = write_dclg(&dir);
+    let input = input.to_str().unwrap();
+    let out = waddle(&[input, "--to", "docx", "--lang", "de-DE"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let written = PathBuf::from(text(&out.stdout).trim());
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&written).unwrap()).unwrap();
+    let mut styles = String::new();
+    zip.by_name("word/styles.xml")
+        .unwrap()
+        .read_to_string(&mut styles)
+        .unwrap();
+    assert!(styles.contains("w:val=\"de-DE\""));
+
+    for bad in ["german", "de_DE"] {
+        let out = waddle(&[input, "--to", "docx", "--lang", bad], None);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(text(&out.stderr).contains("de-DE"), "{}", text(&out.stderr));
+    }
+}
+
+#[test]
 fn a_name_that_ends_in_another_format_is_exit_2_and_writes_nothing() {
     let dir = scratch("suffix");
     let path = write_dclg(&dir);

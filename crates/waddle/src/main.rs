@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use waddle_core::{Target, docx, odp, ods, odt, pptx, xlsx};
+use waddle_core::{Language, Target, docx, odp, ods, odt, pptx, xlsx};
 
 const EXIT_CODES: &str = "\
 Exit codes:
@@ -55,6 +55,10 @@ struct Cli {
     /// Output file, or a directory to write into; the default is beside the input
     #[arg(short, long, value_name = "PATH")]
     output: Option<PathBuf>,
+
+    /// The document's language, such as de or de-DE; without it none is declared
+    #[arg(long, value_name = "TAG")]
+    lang: Option<Language>,
 
     /// List what would be written and what would be dropped, and write nothing
     #[arg(long)]
@@ -156,13 +160,14 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     for problem in assets::resolve(&mut doc, &input) {
         report.add(problem);
     }
+    let language = cli.lang.as_ref();
     let out = match target {
-        Target::Odt => odt::write(&doc),
-        Target::Docx => docx::write(&doc),
-        Target::Ods => ods::write(&doc),
-        Target::Odp => odp::write(&doc),
+        Target::Odt => odt::write_in(&doc, language),
+        Target::Docx => docx::write_in(&doc, language),
+        Target::Ods => ods::write_in(&doc, language),
+        Target::Odp => odp::write_in(&doc, language),
         Target::Xlsx => xlsx::write(&doc),
-        Target::Pptx => pptx::write(&doc),
+        Target::Pptx => pptx::write_in(&doc, language),
     }
     .map_err(|e| Failure::Input(e.to_string()))?;
     for warning in &out.warnings {

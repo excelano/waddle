@@ -20,20 +20,36 @@
 
 use docling_core::DoclingDocument;
 
-use crate::Error;
 use crate::package::{self, Part};
 use crate::report::Output;
 use crate::sheet::{self, Sheet};
 use crate::target::Target;
 use crate::xml;
+use crate::{Error, Language};
 
 const STYLES: &str = include_str!("styles.xml");
 
 /// Write `doc` as an ODS package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
+    write_in(doc, None)
+}
+
+/// The same, with the language the document is in where the caller knows it.
+pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
     // ODF caps a sheet name at 127 characters where Excel stops at 31.
     let (sheets, warnings) = sheet::collect(doc, 127);
     let content = content(&sheets);
+    let styles = language.map_or_else(
+        || STYLES.to_string(),
+        |language| {
+            let style = language.odf_default_style("table-cell");
+            STYLES.replacen(
+                "<office:styles>",
+                &format!("<office:styles>\n    {style}"),
+                1,
+            )
+        },
+    );
     let parts = vec![
         Part {
             name: "mimetype",
@@ -47,7 +63,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         },
         Part {
             name: "styles.xml",
-            bytes: STYLES.as_bytes(),
+            bytes: styles.as_bytes(),
             stored: false,
         },
         Part {

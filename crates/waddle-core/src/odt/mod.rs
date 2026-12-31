@@ -20,7 +20,7 @@ use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::xml;
-use crate::{Error, Target};
+use crate::{Error, Language, Target};
 
 pub(crate) mod list;
 pub(crate) mod span;
@@ -28,6 +28,10 @@ pub(crate) mod span;
 use span::Span;
 
 const STYLES: &str = include_str!("styles.xml");
+
+/// The default paragraph style's text properties in `styles.xml`.
+const DEFAULT_TEXT: &str =
+    r#"<style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt""#;
 
 /// The master page as `styles.xml` declares it.
 const MASTER_PAGE: &str =
@@ -52,6 +56,11 @@ const MAX_OUTLINE: u8 = 10;
 
 /// Write the document as an ODT package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
+    write_in(doc, None)
+}
+
+/// The same, with the language the document is in where the caller knows it.
+pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
     let mut writer = Writer {
         margin: Margin::of(doc),
         formulas: Formulas::of(doc),
@@ -64,7 +73,11 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         writer.comments_to(&left);
         writer.body.push_str("</text:p>\n");
     }
-    let styles = writer.styles_with_edges();
+    let mut styles = writer.styles_with_edges();
+    if let Some(language) = language {
+        let declared = format!("{DEFAULT_TEXT}{}", language.odf_attributes());
+        styles = styles.replacen(DEFAULT_TEXT, &declared, 1);
+    }
     let content = writer.content();
     let manifest = writer.manifest();
     let mut parts = vec![

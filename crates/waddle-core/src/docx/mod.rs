@@ -13,7 +13,6 @@
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 use std::borrow::Cow;
 
-use crate::Error;
 use crate::inline::{
     self, Formulas, Position, Run, caption_runs, collapse_spaces, is_blank, merge_adjacent,
     outside_links, plain,
@@ -26,10 +25,13 @@ use crate::node::{kind, track_lead};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::xml;
+use crate::{Error, Language};
 
 mod list;
 
 const STYLES: &str = include_str!("styles.xml");
+/// The end of the default run properties in it.
+const DEFAULT_RUN_END: &str = "</w:rPr></w:rPrDefault>";
 
 const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -62,6 +64,11 @@ const EMU_PER_INCH: f64 = 914_400.0;
 
 /// Write the document as a DOCX package.
 pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
+    write_in(doc, None)
+}
+
+/// The same, with the language the document is in where the caller knows it.
+pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
     let mut writer = Writer {
         margin: Margin::of(doc),
         formulas: Formulas::of(doc),
@@ -73,6 +80,15 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         writer.runs_under(&[], left);
         writer.body.push_str("</w:p>\n");
     }
+    let styles = language.map_or_else(
+        || STYLES.to_string(),
+        |language| {
+            let declared = format!(
+                "<w:lang w:val=\"{language}\" w:eastAsia=\"{language}\" w:bidi=\"{language}\"/>{DEFAULT_RUN_END}"
+            );
+            STYLES.replacen(DEFAULT_RUN_END, &declared, 1)
+        },
+    );
     let edges = writer.edges();
     let comments = writer.comments_xml();
     let document = writer.document();
@@ -102,7 +118,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
         },
         Part {
             name: "word/styles.xml",
-            bytes: STYLES.as_bytes(),
+            bytes: styles.as_bytes(),
             stored: false,
         },
         Part {

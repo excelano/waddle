@@ -18,6 +18,7 @@
 pub mod docx;
 mod error;
 mod inline;
+pub mod language;
 mod list;
 mod margin;
 mod measure;
@@ -40,6 +41,7 @@ mod xml;
 pub use docling_core;
 pub use docling_core::{DoclingDocument, Node};
 pub use error::Error;
+pub use language::Language;
 pub use report::{Output, Reason, Warning};
 pub use target::Target;
 
