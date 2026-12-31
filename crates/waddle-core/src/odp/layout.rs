@@ -48,7 +48,8 @@ const BOLD: f64 = 1.08;
 #[derive(Debug, Clone)]
 pub(super) struct Line {
     pub text: String,
-    pub bold: bool,
+    /// How much of it is bold, from 0 to 1.
+    pub bold: f64,
     /// Its size against the slide's text size.
     pub scale: f64,
     pub indent: f64,
@@ -57,7 +58,12 @@ pub(super) struct Line {
 impl Line {
     /// How many lines it takes in a width given in ems.
     fn wrapped(&self, room: f64) -> usize {
-        wrapped(&self.text, if self.bold { room / BOLD } else { room })
+        wrapped(&self.text, room / self.widening())
+    }
+
+    /// How much wider it is than in regular text.
+    fn widening(&self) -> f64 {
+        1.0 + (BOLD - 1.0) * self.bold
     }
 
     fn height(&self, size: f64, width: f64) -> f64 {
@@ -137,7 +143,7 @@ pub(super) fn columns(rows: &[Vec<Vec<Line>>]) -> Vec<f64> {
     for row in rows {
         for (column, cell) in row.iter().enumerate() {
             for line in cell {
-                let bold = if line.bold { BOLD } else { 1.0 };
+                let bold = line.widening();
                 let word = line.text.split_whitespace().map(ems).fold(0.0, f64::max);
                 words[column] = words[column].max((word * bold).min(WIDEST));
                 texts[column] = texts[column].max((ems(&line.text) * bold).min(WIDEST));
@@ -292,7 +298,7 @@ mod tests {
     fn text(paragraphs: usize) -> Content {
         let line = Line {
             text: "Some words that go on for a while.".into(),
-            bold: false,
+            bold: 0.0,
             scale: 1.0,
             indent: 0.0,
         };
@@ -336,7 +342,7 @@ mod tests {
         let cell = |text: &str| {
             vec![Line {
                 text: text.into(),
-                bold: false,
+                bold: 0.0,
                 scale: 1.0,
                 indent: 0.0,
             }]

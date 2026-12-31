@@ -34,6 +34,7 @@ use crate::margin::Margin;
 use crate::media::{self, PLACEHOLDER_PNG, PLACEHOLDER_SIZE_IN};
 use crate::node::track_lead;
 use crate::odt::list::{self, Step};
+use crate::odt::span::{self, Span};
 use crate::package::{self, Part};
 use crate::report::{Output, Reason, Warning};
 use crate::target::Target;
@@ -124,6 +125,7 @@ struct Writer {
     warnings: Vec<Warning>,
     pictures: Vec<Picture>,
     lists: Vec<ListStyle>,
+    spans: Vec<Span>,
     formulas: Formulas,
 }
 
@@ -560,7 +562,11 @@ impl Writer {
     fn measure(&mut self, style: Style, indent: f64, runs: &[Run]) {
         self.lines.push(Line {
             text: runs.iter().map(|run| run.text.as_str()).collect(),
-            bold: style != Style::Text,
+            bold: if style == Style::Text {
+                bold_share(runs)
+            } else {
+                1.0
+            },
             scale: if style == Style::Heading {
                 layout::HEADING_SCALE
             } else {
@@ -571,18 +577,7 @@ impl Writer {
     }
 
     fn runs(&mut self, runs: &[Run]) {
-        let mut at_start = true;
-        for run in inline::merge_adjacent(runs.to_vec()) {
-            let mut text = String::new();
-            xml::odf_text(&mut text, &run.text, &mut at_start);
-            match &run.href {
-                Some(href) => self.body.push_str(&format!(
-                    "<text:a xlink:href=\"{}\">{text}</text:a>",
-                    xml::attr(href)
-                )),
-                None => self.body.push_str(&text),
-            }
-        }
+        span::write_on_slide(&mut self.body, &mut self.spans, runs);
     }
 
     /// A table in its own frame: the reader takes `table:table` from a
@@ -730,15 +725,27 @@ impl Writer {
         format!(
             r##"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3">
-<office:automatic-styles>
+{}<office:automatic-styles>
 <style:style style:name="Frame" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:auto-grow-height="true" draw:auto-grow-width="false" fo:wrap-option="wrap" draw:textarea-vertical-align="top" draw:textarea-horizontal-align="left" fo:padding-left="0cm" fo:padding-right="0cm" fo:padding-top="0cm" fo:padding-bottom="0cm"/></style:style>
-{}{}</office:automatic-styles>
+{}{}{}</office:automatic-styles>
 <office:body><office:presentation>
 {}</office:presentation></office:body></office:document-content>
 "##,
-            self.styles, lists, self.pages
+            span::FONT_FACES,
+            self.styles,
+            span::styles_xml(&self.spans),
+            lists,
+            self.pages
         )
     }
+}
+
+/// How much of a text is bold, from 0 to 1.
+fn bold_share(runs: &[Run]) -> f64 {
+    let letters = |run: &Run| run.text.chars().count();
+    let bold: usize = runs.iter().filter(|run| run.bold).map(letters).sum();
+    let all: usize = runs.iter().map(letters).sum();
+    bold as f64 / all.max(1) as f64
 }
 
 /// The slide rule. A level 1 heading starts a slide and titles it, a page

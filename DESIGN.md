@@ -425,6 +425,7 @@ document has one, and a document that is a deck has one per slide.
 |---|---|
 | Heading, level 1, and a LabeledText with that level | the slide, and a `draw:frame` with `presentation:class="title"` holding its text |
 | Heading, level 2 and deeper | `text:h` in the slide's text box at one outline level shallower, the inverse of the reader |
+| Runs of text, in any of these | `text:span` and `text:a` as in ODT, written by the same `odt/span.rs` |
 | Paragraph, InlineGroup, ScriptText, ListText, CheckboxItem, Code, Formula, Caption, LabeledText, TextDump | `text:p` in the slide's text box; a checkbox keeps its `[x]` marker as text, and code one paragraph per line with its spaces and tabs as in ODT |
 | ListItem | nested `text:list` with a generated `text:list-style`, as in ODT |
 | Table, Chart with data, FieldRegion | `table:table` in a `draw:frame` of its own, the caption in a text box before it and a table's footnotes in one after it |

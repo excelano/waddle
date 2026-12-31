@@ -2163,3 +2163,70 @@ fn odp_code_keeps_its_indentation() {
     );
     assert!(xml.contains("><text:tab/>return<"));
 }
+
+#[test]
+fn text_on_a_slide_keeps_its_formatting() {
+    let run = |text: &str| InlineRun {
+        text: text.into(),
+        ..InlineRun::default()
+    };
+    let runs = vec![
+        run("plain "),
+        InlineRun {
+            bold: true,
+            ..run("bold")
+        },
+        run(" and "),
+        InlineRun {
+            italic: true,
+            strike: true,
+            ..run("struck italic")
+        },
+        run(" and "),
+        InlineRun {
+            underline: true,
+            ..run("underlined")
+        },
+        run(" x"),
+        InlineRun {
+            script: Script::Super,
+            ..run("2")
+        },
+        run(" H"),
+        InlineRun {
+            script: Script::Sub,
+            ..run("2")
+        },
+    ];
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "An *italic* title");
+    doc.push(Node::InlineGroup {
+        unwrapped: false,
+        md_text: "plain **bold** and *~~struck italic~~* and underlined x2 H2".into(),
+        runs: runs.clone(),
+    });
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![vec!["Name".into(), "a **bold** cell".into()]],
+        ..Default::default()
+    }));
+    let (back, _) = trip(Target::Odp, &doc);
+    assert_fixed_point_for(Target::Odp, &back);
+    let markdown = back.export_to_markdown();
+    for expected in ["# An *italic* title", "a **bold** cell"] {
+        assert!(markdown.contains(expected), "{expected}: {markdown}");
+    }
+    let nodes = text_nodes(&back);
+    let returned = nodes.iter().find_map(|node| match node {
+        Node::InlineGroup { runs, .. } => Some(runs),
+        _ => None,
+    });
+    let formats = |runs: &[InlineRun]| -> Vec<(String, [bool; 4], Script)> {
+        runs.iter()
+            .map(|r| {
+                let format = [r.bold, r.italic, r.underline, r.strike];
+                (r.text.trim().to_string(), format, r.script)
+            })
+            .collect()
+    };
+    assert_eq!(formats(returned.expect("runs")), formats(&runs));
+}
