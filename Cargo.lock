@@ -1978,6 +1978,7 @@ dependencies = [
  "docling",
  "docling-core",
  "resvg",
+ "serde_json",
  "zip",
 ]
 

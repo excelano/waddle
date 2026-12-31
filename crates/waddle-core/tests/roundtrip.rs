@@ -1668,6 +1668,49 @@ fn a_list_goes_on_past_a_comment_on_an_item() {
     }
 }
 
+/// docling's tree has the comment on the item and the text in the runs under
+/// it.
+#[test]
+fn a_comment_on_an_item_with_formatting_stays_on_it() {
+    let mut json: serde_json::Value = serde_json::from_str(&margin_json(&[])).expect("JSON");
+    let refer = |to: &str| serde_json::json!({ "$ref": to });
+    let text = |n: usize, parent: &str, label: &str, text: &str| {
+        serde_json::json!({
+            "self_ref": format!("#/texts/{n}"), "parent": refer(parent), "children": [],
+            "content_layer": "body", "label": label, "prov": [], "orig": text, "text": text,
+        })
+    };
+    let group = |n: usize, parent: &str, label: &str, children: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "self_ref": format!("#/groups/{n}"), "parent": refer(parent), "children": children,
+            "content_layer": "body", "name": label, "label": label,
+        })
+    };
+    let mut item = text(5, "#/groups/3", "list_item", "");
+    item["enumerated"] = false.into();
+    item["marker"] = "-".into();
+    item["children"] = vec![refer("#/groups/4")].into();
+    item["comments"] = vec![refer("#/groups/2")].into();
+    let mut bold = text(7, "#/groups/4", "text", "bold");
+    bold["formatting"] = serde_json::json!({
+        "bold": true, "italic": false, "underline": false, "strikethrough": false,
+        "script": "baseline",
+    });
+    let texts = json["texts"].as_array_mut().expect("texts");
+    texts.extend([item, text(6, "#/groups/4", "text", "an item in"), bold]);
+    let groups = json["groups"].as_array_mut().expect("groups");
+    groups.push(group(3, "#/body", "list", vec![refer("#/texts/5")]));
+    let runs = vec![refer("#/texts/6"), refer("#/texts/7")];
+    groups.push(group(4, "#/texts/5", "inline", runs));
+    let body = json["body"]["children"].as_array_mut().expect("children");
+    body.insert(0, refer("#/groups/3"));
+    let doc = read_json(json.to_string());
+    let odt = package_part(&odt_trip(&doc).1.bytes, "content.xml");
+    let item = &odt[odt.find("<text:list-item>").expect("an item")..];
+    let item = &item[..item.find("</text:list-item>").expect("its end")];
+    assert!(item.contains("<office:annotation>"), "{odt}");
+}
+
 fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
     Node::ListItem {
         ordered: marker.is_none(),

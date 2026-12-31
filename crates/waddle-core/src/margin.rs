@@ -145,19 +145,28 @@ impl Margin {
             (key, *nth - 1)
         };
         match &item.kind {
+            // The text of an item with formatting is in the runs under it.
+            TreeKind::Text { text, .. }
+                if text.is_empty()
+                    && let Some((runs, rest)) = item.children.split_first()
+                    && is_inline(&tree.items[*runs]) =>
+            {
+                let runs = &tree.items[*runs];
+                let at = paragraph(&runs_text(tree, runs));
+                let comments = with_runs_comments(tree, &item.comments, runs);
+                self.comments_at(tree, at, &comments);
+                for &child in rest {
+                    self.body_item(tree, child, paragraphs);
+                }
+                return;
+            }
             TreeKind::Text { text, .. } => {
                 let at = paragraph(text);
                 self.comments_at(tree, at, &item.comments);
             }
-            TreeKind::Group { label, .. } if label == "inline" => {
-                let runs = || item.children.iter().map(|&c| &tree.items[c]);
-                let at = paragraph(&runs().filter_map(item_text).collect::<String>());
-                let mut comments = item.comments.clone();
-                for comment in runs().flat_map(|run| &run.comments) {
-                    if !comments.contains(comment) {
-                        comments.push(*comment);
-                    }
-                }
+            TreeKind::Group { .. } if is_inline(item) => {
+                let at = paragraph(&runs_text(tree, item));
+                let comments = with_runs_comments(tree, &[], item);
                 self.comments_at(tree, at, &comments);
                 return;
             }
@@ -386,6 +395,29 @@ fn item_node(tree: &ItemTree, item: &TreeItem) -> Node {
         runs,
         md_text: String::new(),
     }
+}
+
+fn is_inline(item: &TreeItem) -> bool {
+    matches!(&item.kind, TreeKind::Group { label, .. } if label == "inline")
+}
+
+/// The text of an inline group, from the runs in it.
+fn runs_text(tree: &ItemTree, group: &TreeItem) -> String {
+    let runs = group.children.iter().map(|&run| &tree.items[run]);
+    runs.filter_map(item_text).collect()
+}
+
+/// The comments on a paragraph, with those on its inline group and its runs.
+fn with_runs_comments(tree: &ItemTree, own: &[usize], group: &TreeItem) -> Vec<usize> {
+    let runs = group.children.iter().map(|&run| &tree.items[run]);
+    let on_runs = runs.flat_map(|run| &run.comments);
+    let mut comments = own.to_vec();
+    for comment in group.comments.iter().chain(on_runs) {
+        if !comments.contains(comment) {
+            comments.push(*comment);
+        }
+    }
+    comments
 }
 
 fn item_text(item: &TreeItem) -> Option<&str> {
