@@ -647,6 +647,9 @@ without `svg-fallback`, the DOCX writer embeds the SVG alone and the reader
 returns a picture without data; written again, that is the placeholder, so the
 corpus test compares a DOCX placeholder as no data.
 
+The model has no language, so no package declares one, and the application that
+opens it uses its own.
+
 A picture's alt text returns from an ODT twice: on the picture, and as text of
 the paragraph the picture is in, which is how docling's ODF reader reads any ODT.
 Each further trip adds it once more. A slide's picture is in no paragraph, so

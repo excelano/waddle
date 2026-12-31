@@ -505,7 +505,7 @@ impl Shapes {
     }
 
     fn properties(&mut self, run: &Run, style: Style) -> String {
-        let mut out = format!("<a:rPr lang=\"en-US\" sz=\"{}\"", style.points(1.0));
+        let mut out = format!("<a:rPr sz=\"{}\"", style.points(1.0));
         if run.bold || style.bold {
             out.push_str(" b=\"1\"");
         }

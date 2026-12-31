@@ -592,6 +592,32 @@ fn package_part(bytes: &[u8], name: &str) -> String {
     part
 }
 
+/// The model has no language, so no part declares one.
+#[test]
+fn no_package_claims_a_language() {
+    let mut doc = DoclingDocument::new("t");
+    doc.push(heading(1, "Titel"));
+    doc.push(paragraph("Ein **deutscher** Satz."));
+    for target in [
+        Target::Odt,
+        Target::Docx,
+        Target::Ods,
+        Target::Odp,
+        Target::Xlsx,
+        Target::Pptx,
+    ] {
+        let (_, out) = trip(target, &doc);
+        let zip = zip::ZipArchive::new(std::io::Cursor::new(&out.bytes)).unwrap();
+        let names = zip.file_names().map(|name| name.unwrap());
+        for name in names.filter(|name| name.ends_with(".xml")) {
+            let part = package_part(&out.bytes, &name);
+            for declared in ["fo:language", "<w:lang", " lang=\""] {
+                assert!(!part.contains(declared), "{target:?}: {declared} in {name}");
+            }
+        }
+    }
+}
+
 /// The reader of each format returns an author's alt text; a description with
 /// any other provenance is not written as one.
 #[test]
