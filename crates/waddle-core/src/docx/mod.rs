@@ -736,7 +736,7 @@ impl Writer {
                 ("image/png", PLACEHOLDER_PNG)
             }
         };
-        let (rid, index, extension, svg) = match fallback_png(media_type, bytes, size) {
+        let (rid, index, extension, svg) = match media::fallback_png(media_type, bytes, size) {
             Some(png) => {
                 let (rid, index, extension) = self.media_part("image/png", &png);
                 let (svg_rid, ..) = self.media_part(media_type, bytes);
@@ -907,20 +907,6 @@ impl Writer {
         }
         self.body.push_str("</w:r>");
     }
-}
-
-/// The PNG to show in place of an SVG picture, when the feature that draws
-/// one is built in and the SVG draws.
-#[cfg(feature = "svg-fallback")]
-fn fallback_png(media_type: &str, bytes: &[u8], size_in: (f64, f64)) -> Option<Vec<u8>> {
-    (media_type == "image/svg+xml")
-        .then(|| media::svg_to_png(bytes, size_in))
-        .flatten()
-}
-
-#[cfg(not(feature = "svg-fallback"))]
-fn fallback_png(_: &str, _: &[u8], _: (f64, f64)) -> Option<Vec<u8>> {
-    None
 }
 
 /// The id of the n-th relationship beyond the two fixed ones.

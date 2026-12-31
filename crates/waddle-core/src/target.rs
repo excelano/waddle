@@ -19,6 +19,8 @@ pub enum Target {
     Odp,
     /// Office Open XML SpreadsheetML.
     Xlsx,
+    /// Office Open XML PresentationML.
+    Pptx,
 }
 
 impl Target {
@@ -30,6 +32,7 @@ impl Target {
             Target::Ods => "ods",
             Target::Odp => "odp",
             Target::Xlsx => "xlsx",
+            Target::Pptx => "pptx",
         }
     }
 
@@ -43,6 +46,9 @@ impl Target {
             Target::Ods => "application/vnd.oasis.opendocument.spreadsheet",
             Target::Odp => "application/vnd.oasis.opendocument.presentation",
             Target::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            Target::Pptx => {
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            }
         }
     }
 }
@@ -61,7 +67,7 @@ impl fmt::Display for UnknownTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "unknown output format `{}`; expected odt, docx, ods, odp or xlsx",
+            "unknown output format `{}`; expected odt, docx, ods, odp, xlsx or pptx",
             self.0
         )
     }
@@ -79,6 +85,7 @@ impl FromStr for Target {
             "ods" => Ok(Target::Ods),
             "odp" => Ok(Target::Odp),
             "xlsx" => Ok(Target::Xlsx),
+            "pptx" => Ok(Target::Pptx),
             _ => Err(UnknownTarget(s.to_string())),
         }
     }
@@ -94,7 +101,7 @@ mod tests {
         assert_eq!("DOCX".parse::<Target>(), Ok(Target::Docx));
         assert_eq!(
             "pdf".parse::<Target>().unwrap_err().to_string(),
-            "unknown output format `pdf`; expected odt, docx, ods, odp or xlsx"
+            "unknown output format `pdf`; expected odt, docx, ods, odp, xlsx or pptx"
         );
     }
 

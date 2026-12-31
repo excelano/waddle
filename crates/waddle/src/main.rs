@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use waddle_core::{Target, docx, odp, ods, odt, xlsx};
+use waddle_core::{Target, docx, odp, ods, odt, pptx, xlsx};
 
 const EXIT_CODES: &str = "\
 Exit codes:
@@ -32,7 +32,7 @@ Exit codes:
   1  the input could not be read, or under --strict could not be represented
   2  the command line was wrong";
 
-/// Write an ODT, DOCX, ODS, ODP or XLSX from a DocLang or docling JSON document.
+/// Write an ODT, DOCX, ODS, ODP, XLSX or PPTX from a DocLang or docling JSON document.
 #[derive(Parser, Debug)]
 #[command(version = skill::version(), about, after_help = EXIT_CODES)]
 struct Cli {
@@ -40,7 +40,7 @@ struct Cli {
     #[arg(required_unless_present_any = ["install_skill", "uninstall_skill"])]
     input: Option<PathBuf>,
 
-    /// Output format: odt, docx, ods, odp or xlsx
+    /// Output format: odt, docx, ods, odp, xlsx or pptx
     #[arg(long, value_name = "FORMAT", required_unless_present_any = ["install_skill", "uninstall_skill"])]
     to: Option<Target>,
 
@@ -162,6 +162,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Target::Ods => ods::write(&doc),
         Target::Odp => odp::write(&doc),
         Target::Xlsx => xlsx::write(&doc),
+        Target::Pptx => pptx::write(&doc),
     }
     .map_err(|e| Failure::Input(e.to_string()))?;
     for warning in &out.warnings {

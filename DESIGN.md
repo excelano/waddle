@@ -342,8 +342,8 @@ dropped and reported.
 
 A document gets one header and one footer, the first of each. Where the source
 has several, for the first page or for even pages, docling returns them without
-saying which is which, and the rest are reported as dropped. ODP, ODS and XLSX
-have a place for neither and report every one. A header or footer that is in the
+saying which is which, and the rest are reported as dropped. ODP, ODS, XLSX and
+PPTX have a place for neither and report every one. A header or footer that is in the
 tree alone is reported as `page_header` or `page_footer`. DocLang puts no name
 on a header and does not link a comment, so from a `.dclg` or `.dclx` both are
 dropped and reported.
@@ -397,32 +397,47 @@ at all. The writer reads it back off the group when one is there, which is what
 makes a second trip land where the first did: without it the returned tables
 carry no caption and the sheet would be renamed `Sheet<n>`.
 
-### ODP
+### Slides
+
+ODP and PPTX share `slides/`, which reads the document into slides, each with a
+title and the frames under it. The two writers have only the XML.
+
+In a deck that docling read, **each slide is a slide again**. docling's node list
+has a `PageInfo` before a slide's content and a `PageBreak` after it, from the
+second slide on, and its item tree has a `chapter` group named `slide-<n>` for
+each, which is what tells a deck from any other document with pages. A slide
+with nothing on it has its `PageInfo` after all the others, so slides are put in
+the order of their numbers. A slide that is hidden in PowerPoint has its group
+on the invisible layer, and is dropped and reported as everything on that layer
+is. docling's JSON keeps all of this and DocLang does not.
+
+In any other document **a level 1 heading starts a slide and becomes its title,
+a `PageBreak` starts a slide with no title, and a document with neither is one
+slide.** A heading right after a `PageBreak` is the title of the slide the break
+starts. It agrees with the rule that level 1 is the document title: a document
+has one, and a document that is a deck has one per slide. The ODF reader returns
+a deck in this form: `walk_presentation` gives every `<draw:page>` a level 1
+heading, from a frame with `presentation:class="title"` where there is one and
+from the page's `draw:name` where there is not, and it never emits a
+`PageBreak`.
 
 The model has no geometry, and a frame without a position is drawn in the
-corner, so `odp/layout.rs` gives each one a place: the title at the top and the
-frames under it at the slide's full width, in document order, on LibreOffice's
-own 16:9 page. A slide too full at 18 pt gets smaller text, down to 10 pt, and
-pictures share the height that is left. A slide too full at 10 pt runs off the
-bottom and raises a warning with its number: a second slide would be one the
-document did not have. Text is measured by an estimate of each character's
-width, in `measure.rs`, since the crate has no font, and the corpus is how it
-was calibrated. A table's columns get room for their longest word by the same
-estimate, here and in ODT and DOCX, and share what is left by how much text
-they have; a word breaks only in a table too wide for the page.
-LibreOffice makes a frame higher when its text is, so an estimate too low is an
-overlap and one too high a gap.
+corner, so `slides/layout.rs` gives each one a place: the title at the top and
+the frames under it at the slide's full width, in document order. A slide too
+full at the largest text size gets smaller text, down to about half, and
+pictures share the height that is left. A slide too full at the smallest runs
+off the bottom and raises a warning with its number: a second slide would be one
+the document did not have. Text is measured by an estimate of each character's
+width, in `measure.rs`, since the crate has no font, and the corpus is how it was
+calibrated. A table's columns get room for their longest word by the same
+estimate, here and in ODT and DOCX, and share what is left by how much text they
+have; a word breaks only in a table too wide for the page. LibreOffice makes a
+frame higher when its text is, so an estimate too low is an overlap and one too
+high a gap.
 
-A presentation is slides. **A level 1 heading starts a slide and becomes its
-title, a `PageBreak` starts a
-slide with no title, and a document with neither is one slide.** That is the
-inverse of the reader rather than a preference: `walk_presentation` gives every
-`<draw:page>` a level 1 heading, from a frame carrying
-`presentation:class="title"` where there is one and from the page's `draw:name`
-where there is not, and it never emits a `PageBreak`. So a deck read in carries
-one level 1 heading per slide, and writing it back puts each of them on a slide
-of its own. It agrees with the rule that level 1 is the document title: a
-document has one, and a document that is a deck has one per slide.
+### ODP
+
+A slide is LibreOffice's own 16:9 page, and its text is 18 pt or smaller.
 
 | Node | ODP |
 |---|---|
@@ -433,7 +448,7 @@ document has one, and a document that is a deck has one per slide.
 | ListItem | nested `text:list` with a generated `text:list-style`, as in ODT |
 | Table, Chart with data, FieldRegion | `table:table` in a `draw:frame` of its own, the caption in a text box before it and a table's footnotes in one after it |
 | Picture, Chart without data | `draw:image` in a frame of its own, sized as in ODT, the caption before it; a node without bytes gets the gray PNG |
-| PageBreak | the slide boundary, and no element of its own; one with nothing written after it starts no slide |
+| PageBreak | the slide boundary outside a deck, and no element of its own; one with nothing written after it starts no slide |
 | Group, TrackItem, Located, Prov, Commented, Track, DoclangOnly | transparent, resolved before the split so a wrapper cannot become a slide boundary |
 | PageInfo | dropped without a warning, as in ODT |
 
@@ -442,6 +457,26 @@ images from its *descendants* and its text from a `draw:text-box`, so a table
 nested in a table cell would be hoisted out of the cell and counted twice. A
 block nested in a cell is written as its text instead, and the nested node does
 not come back.
+
+### PPTX
+
+The slide has the size of the deck docling read, or PowerPoint's own 16:9 size,
+and the layout is scaled to its width. The writer places every shape itself. The
+package has the one master, layout and theme that PowerPoint needs to open it.
+
+| Node | PPTX |
+|---|---|
+| Heading, level 1, and a LabeledText with that level | the slide, and a `p:sp` with `p:ph type="title"` holding its text |
+| Heading, level 2 and deeper | a bold paragraph, larger than the text |
+| Runs of text, in any of these | `a:r` with its properties in `a:rPr`, and a link as `a:hlinkClick`; a slide has no place for a link into the document, so one is its text |
+| Paragraph and the other nodes that are text | `a:p` in a text box, as in ODP |
+| ListItem | `a:p` with `lvl` and a bullet in `a:buChar` or a number in `a:buAutoNum`, the start of the list in `startAt` |
+| Table, Chart with data, FieldRegion | `a:tbl` in a `p:graphicFrame`, with `gridSpan`, `rowSpan`, `hMerge` and `vMerge`, and `firstRow` for a header; the caption and the footnotes as in ODP |
+| Picture, Chart without data | `p:pic`, with the author's description in `descr`; an SVG has a PNG in front of it as in DOCX |
+
+PowerPoint numbers every numbered paragraph of a text box in one count until
+another paragraph interrupts it, so a list that starts again right after another
+starts a text box of its own. The reader ends a list there too.
 
 ## 6. Round trip, and what cannot round-trip
 
@@ -479,8 +514,8 @@ without it.
 
 A second corpus test looks at the pages, since a package can hold a text
 and not show it. It converts every package in LibreOffice and checks that
-each word of an ODT, DOCX or ODP is on its pages, that a numbered list has
-the same numbers in all three, that no frame on a slide overlaps another,
+each word of an ODT, DOCX, ODP or PPTX is on its pages, that a numbered list has
+the same numbers in all of them, that no frame on a slide overlaps another,
 and that a slide runs off the bottom exactly when a warning says so. A deck
 with such a warning is not checked for its words. ODS and XLSX are only
 converted. It needs `soffice` and `pdftotext` and skips, saying so, without
@@ -515,6 +550,14 @@ table cell returns as text rather than as the table it was; a picture there is
 dropped and reported. docling's Markdown has `<!-- image -->` where a cell has a
 picture. No text target writes it. A sheet does, since the cell would otherwise
 be a hole its reader parts the table on.
+
+The PPTX reader returns no formatting of text and no link on a part of it. A
+heading that is not a slide's title returns as a paragraph, and a table with no
+text in it does not return. It gives every shape its place, and the text of a
+slide is measured without its formatting on the second trip, so the corpus test
+compares a PPTX without places. The text of a cell is not escaped, so an entity
+that a cell shows as text becomes its character on the second trip; the corpus
+test names the document.
 
 The ODS reader rebuilds a table by flood-filling the non-empty cells of a
 sheet and emitting one table per connected region, always with
@@ -634,18 +677,14 @@ bold in ODS. The node walk is shared in `sheet.rs` and only the package and its
 XML differ, which is what that file exists to keep true. §5 has the mapping and
 §6 what a sheet cannot give back.
 
-**ODP.** A level 1 heading starts a slide and titles it, a `PageBreak` starts an
-untitled one, and a document with neither is one slide. That is the inverse of
-the reader rather than a preference: `walk_presentation` delimits slides with
-level 1 headings and never with a `PageBreak`.
+**ODP.** ODT's parts, with the slides in `content.xml`.
 
-**PPTX is not written, and the ODP rule does not carry over to it.** Its reader
-has a different document shape: `pptx.rs` gives each slide a `PageInfo`, wraps
-the slide's content in a `chapter` `Group` named `slide-<n>`, and emits a
-`PageBreak` for every slide after the first, placed after the *following*
-slide's content. Two of those three are nodes this crate drops or treats as
-transparent, so a PPTX writer is a design task of its own rather than the ODP
-walk over different XML.
+**PPTX.** `[Content_Types].xml`, `_rels/.rels`, `ppt/presentation.xml`, one
+`ppt/slides/slide<n>.xml` per slide, a slide master, a slide layout and a theme,
+a relationship part for each of them but the theme, and `ppt/media/`.
+`pptx/parts.rs` has all but the slides. LibreOffice opens a package without a
+master and PowerPoint does not, so a conversion there is no evidence for
+PowerPoint.
 
 ## 8. The binary
 

@@ -31,7 +31,7 @@ directory is the shared one in `~/.cargo/config.toml`. Releases: the apps in exc
 
 **No node is dropped without a word.** `Node` is `#[non_exhaustive]`, so the compiler
 does not report a variant docling.rs adds. Where a writer takes a node first (`node` in
-DOCX, ODT and `sheet.rs`, `flatten` in ODP) every variant is named and the wildcard arm
+DOCX, ODT and `sheet.rs`, `flatten` in `slides/`) every variant is named and the wildcard arm
 warns; a wildcard arm that does nothing belongs only behind one of those. The test in
 `node.rs` fails on a variant `node::kind` does not name, and then each of them decides it. The library depends on `docling-core`
 alone and not on `docling`, which is the binary's for reading input; a change that adds a C

@@ -28,23 +28,27 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use docling::{DocumentConverter, InputFormat, SourceDocument};
 use docling_core::tree::{ItemTree, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, Node};
-use waddle_core::{Output, Reason, Target, docx, odp, ods, odt, xlsx};
+use waddle_core::{Output, Reason, Target, docx, odp, ods, odt, pptx, xlsx};
 
 const FORMATS: &[&str] = &["md", "doc", "docx", "odf", "html", "pptx", "xlsx"];
 
-const TARGETS: [Target; 5] = [
+const TARGETS: [Target; 6] = [
     Target::Odt,
     Target::Docx,
     Target::Ods,
     Target::Odp,
     Target::Xlsx,
+    Target::Pptx,
 ];
+
+const SLIDES: [Target; 2] = [Target::Odp, Target::Pptx];
 
 /// How many documents, or LibreOffice instances, are worked on at a time.
 const WORKERS: usize = 4;
 
-/// The height of a slide in centimeters.
-const SLIDE_HEIGHT: f64 = 15.75;
+/// The height of an ODP's slides in centimeters.
+const ODP_HEIGHT: f64 = 15.75;
+const EMU_PER_CM: f64 = 360_000.0;
 
 /// The crate's own data directory, and the repository-root mirror beside it.
 /// docling.rs 1.50 moved most sources out of the crate into a mirror at the
@@ -99,6 +103,7 @@ fn write(target: Target, doc: &DoclingDocument) -> Result<Output, String> {
         Target::Ods => ods::write(doc),
         Target::Odp => odp::write(doc),
         Target::Xlsx => xlsx::write(doc),
+        Target::Pptx => pptx::write(doc),
     }
     .map_err(|e| e.to_string())
 }
@@ -110,6 +115,7 @@ fn read_back(target: Target, name: &str, bytes: Vec<u8>) -> Result<DoclingDocume
         Target::Ods => InputFormat::Ods,
         Target::Odp => InputFormat::Odp,
         Target::Xlsx => InputFormat::Xlsx,
+        Target::Pptx => InputFormat::Pptx,
     };
     let source = SourceDocument::from_bytes(name, format, bytes);
     DocumentConverter::new()
@@ -311,8 +317,10 @@ fn orphan_texts_in_docx(target: Target, name: &str) -> bool {
 /// ODF reader writes it as it is. DESIGN.md §6.
 fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String>) -> String {
     let text = piece.text.replace("<!-- image -->", "");
-    if target != Target::Docx {
-        return text;
+    match target {
+        Target::Docx => {}
+        Target::Pptx => return without_destinations(&text),
+        _ => return text,
     }
     let opener = if piece.heading { "](" } else { "](#" };
     let mut out = String::new();
@@ -336,6 +344,23 @@ fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String
     }
     out.push_str(rest);
     escaped_twice_in_destinations(&out)
+}
+
+/// `text` with no link destination in it: the PPTX reader returns the text of
+/// a link alone. DESIGN.md §6.
+fn without_destinations(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        out.push_str(&rest[..=at]);
+        rest = &rest[at + 2..];
+        let Some(end) = destination_end(rest) else {
+            break;
+        };
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` with every `&` inside a link destination written `&amp;amp;`. The
@@ -391,6 +416,15 @@ fn svg_comes_back(target: Target) -> bool {
     target != Target::Docx || cfg!(feature = "svg-fallback")
 }
 
+/// The corpus documents with an entity shown as text in a cell, which the PPTX
+/// reader returns without escaping it, so the next trip writes the character.
+/// DESIGN.md §6.
+const ENTITY_IN_A_CELL_IN_PPTX: &[&str] = &["html_blocks.md"];
+
+fn entity_in_a_cell_in_pptx(target: Target, name: &str) -> bool {
+    target == Target::Pptx && ENTITY_IN_A_CELL_IN_PPTX.contains(&name)
+}
+
 /// Whether the target's reader can return this picture as a picture at all.
 /// The ODF reader, following docling's `_odf_image_can_be_bitmap`, takes no
 /// `image/svg+xml` frame as a picture, and docling 2.53 and later render a
@@ -439,17 +473,26 @@ fn docx_placeholder() -> &'static str {
     })
 }
 
-/// A picture on a slide is as large as the rest of the slide leaves room for,
-/// and an untitled slide returns with a title.
-fn without_display_size(shape: &str) -> String {
-    const SIZE: &str = "display_size: Some([";
-    let mut parts = shape.split(SIZE);
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for part in parts {
-        out.push_str("display_size: ");
-        out.push_str(part.split_once("])").map_or(part, |(_, rest)| rest));
-    }
-    out
+/// A node as it is compared after a slide trip. A picture is as large as the
+/// rest of the slide leaves room for. The PPTX reader returns every place, and
+/// text whose formatting it does not return is smaller on the second trip.
+fn without_places(shape: &str) -> String {
+    [
+        "display_size: Some([",
+        "bbox: [",
+        "charspan: [",
+        "location: Some([",
+        "location: [",
+    ]
+    .iter()
+    .fold(shape.to_string(), |shape, field| {
+        let mut parts = shape.split(field);
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            out.push_str(part.split_once(']').map_or(part, |(_, rest)| rest));
+        }
+        out
+    })
 }
 
 /// The index of the `)` that closes a link destination, parentheses inside it
@@ -472,7 +515,7 @@ fn destination_end(dest: &str) -> Option<usize> {
 /// pictures are not its to satisfy. The table count and the fixed point are.
 fn keeps_prose(target: Target) -> bool {
     match target {
-        Target::Odt | Target::Docx | Target::Odp => true,
+        Target::Odt | Target::Docx | Target::Odp | Target::Pptx => true,
         Target::Ods | Target::Xlsx => false,
     }
 }
@@ -494,6 +537,13 @@ fn keeps_margins(target: Target) -> bool {
 
 fn one_cell(target: Target, table: &docling_core::Table) -> bool {
     target == Target::Docx && table.rows.len() == 1 && table.rows[0].len() == 1
+}
+
+/// The PPTX reader returns no table without text, and a picture in a cell is
+/// not written on a slide. DESIGN.md §6.
+fn without_text(target: Target, table: &docling_core::Table) -> bool {
+    let text = |cell: &String| words(&cell.replace("<!-- image -->", ""));
+    target == Target::Pptx && table.rows.iter().flatten().all(|c| text(c).is_empty())
 }
 
 /// Every variant is spelled out and an unknown one panics: a wildcard once
@@ -532,7 +582,7 @@ fn count(nodes: &[Node], want: Want, target: Target) -> usize {
                 .flatten()
                 .map(|blocks| count(blocks, want, target))
                 .sum(),
-            Node::Table(_) => usize::from(want == Want::Tables),
+            Node::Table(table) => usize::from(want == Want::Tables && !without_text(target, table)),
             // A field region is written as a table of its keys and values.
             Node::FieldRegion { .. } => usize::from(want == Want::Tables),
             // A chart with data is written as a table, one without as a
@@ -794,8 +844,8 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         let seen = shape(node);
         if target == Target::Docx {
             seen.replace(&shape_of(docx_placeholder()), "image: None")
-        } else if target == Target::Odp {
-            without_display_size(&seen)
+        } else if matches!(target, Target::Odp | Target::Pptx) {
+            without_places(&seen)
         } else {
             seen
         }
@@ -812,6 +862,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         && !ampersand_links_in_docx(target, &name)
         && !nested_item_alone_in_docx(target, &name)
         && !comments_on_formats_in_odt(target, &name)
+        && !entity_in_a_cell_in_pptx(target, &name)
     {
         let first = again
             .nodes()
@@ -819,14 +870,18 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
             .zip(back.nodes())
             .position(|(a, b)| second(a) != second(b))
             .map_or(String::from("node count differs"), |i| {
+                let (before, after) = (second(&back.nodes()[i]), second(&again.nodes()[i]));
+                let same = before
+                    .chars()
+                    .zip(after.chars())
+                    .take_while(|(a, b)| a == b);
+                let start = same.count().saturating_sub(40);
+                let part = |s: &str| s.chars().skip(start).take(140).collect::<String>();
                 format!(
-                    "first at node {i}: {:?} became {:?}",
-                    back.nodes()[i],
-                    again.nodes()[i]
+                    "first at node {i}: {} became {}",
+                    part(&before),
+                    part(&after)
                 )
-                .chars()
-                .take(300)
-                .collect()
             });
         problems.push(format!("second trip is not a fixed point, {first}"));
     }
@@ -903,7 +958,14 @@ fn corpus_round_trips() {
 struct Written {
     name: String,
     /// The slides reported as too full, counted from 1.
-    too_full: Vec<usize>,
+    too_full: Vec<(Target, usize)>,
+}
+
+impl Written {
+    fn too_full(&self, target: Target) -> Vec<usize> {
+        let full = self.too_full.iter().filter(|(t, _)| *t == target);
+        full.map(|(_, slide)| *slide).collect()
+    }
 }
 
 fn write_all(dir: &Path, format: &str, path: &Path) -> Option<Written> {
@@ -915,7 +977,7 @@ fn write_all(dir: &Path, format: &str, path: &Path) -> Option<Written> {
         let out = write(target, &doc).expect("the package is written");
         std::fs::write(dir.join(format!("{name}.{target}")), &out.bytes).expect("temp package");
         too_full.extend(out.warnings.iter().filter_map(|w| match w.reason {
-            Reason::TooFull(slide) => Some(slide),
+            Reason::TooFull(slide) => Some((target, slide)),
             _ => None,
         }));
     }
@@ -967,21 +1029,25 @@ fn pdf_text(path: &Path, mode: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn part(package: &Path, name: &str) -> Option<String> {
+    let file = std::fs::File::open(package).expect("the package");
+    let mut archive = zip::ZipArchive::new(file).expect("a ZIP package");
+    let mut xml = String::new();
+    let mut part = archive.by_name(name).ok()?;
+    part.read_to_string(&mut xml).expect("UTF-8");
+    Some(xml)
+}
+
 /// The text a package has for its pages: no comment, no description of a
 /// picture and no speaker notes.
 fn text_of(target: Target, package: &Path) -> String {
-    let part = match target {
-        Target::Docx => "word/document.xml",
-        _ => "content.xml",
+    let xml = match target {
+        Target::Docx => part(package, "word/document.xml").expect("the document"),
+        Target::Pptx => (1..)
+            .map_while(|n| part(package, &format!("ppt/slides/slide{n}.xml")))
+            .collect(),
+        _ => part(package, "content.xml").expect("the content"),
     };
-    let file = std::fs::File::open(package).expect("the package");
-    let mut xml = String::new();
-    zip::ZipArchive::new(file)
-        .expect("a ZIP package")
-        .by_name(part)
-        .expect("the document part")
-        .read_to_string(&mut xml)
-        .expect("UTF-8");
     let mut text = String::new();
     let mut unseen: Option<&str> = None;
     for piece in xml.split('<').skip(1) {
@@ -1014,7 +1080,7 @@ fn text_of(target: Target, package: &Path) -> String {
             "w:rPr",
         ];
         if name.starts_with("text:") && !within_a_word.contains(&name)
-            || ["w:p", "w:br", "w:tab"].contains(&name)
+            || ["w:p", "w:br", "w:tab", "a:p", "a:br"].contains(&name)
         {
             text.push(' ');
         }
@@ -1077,21 +1143,24 @@ fn centimeters(tag: &str, name: &str) -> f64 {
 
 /// What is wrong with the slides as LibreOffice laid them out: frames that
 /// overlap, and an end off the slide that no warning names, or the reverse.
-fn slide_problems(fodp: &str, too_full: &[usize]) -> Vec<String> {
+fn slide_problems(fodp: &str, height: f64, too_full: &[usize]) -> Vec<String> {
     let mut problems = Vec::new();
     for (i, page) in fodp.split("<draw:page ").skip(1).enumerate() {
         let slide = i + 1;
         let page = page.split("<presentation:notes").next().unwrap_or(page);
         let mut end = 0.0_f64;
-        for frame in page.split("<draw:frame ").skip(1) {
-            let tag = format!(" {}", frame.split('>').next().unwrap_or(frame));
-            let top = centimeters(&tag, "svg:y");
-            if top < end - 0.05 {
+        for shape in page.split("<draw:").skip(1) {
+            let tag = shape.split('>').next().unwrap_or(shape);
+            if !tag.starts_with("frame ") && !tag.starts_with("custom-shape ") {
+                continue;
+            }
+            let top = centimeters(tag, "svg:y");
+            if top < end.min(height) - 0.05 {
                 problems.push(format!("slide {slide}: overlap at {top} cm"));
             }
-            end = end.max(top + centimeters(&tag, "svg:height"));
+            end = end.max(top + centimeters(tag, "svg:height"));
         }
-        if (end > SLIDE_HEIGHT) != too_full.contains(&slide) {
+        if (end > height) != too_full.contains(&slide) {
             problems.push(format!(
                 "slide {slide}: ends at {end:.1} cm, reported as too full: {}",
                 too_full.contains(&slide)
@@ -1115,9 +1184,9 @@ fn page_problems(dir: &Path, doc: &Written) -> Vec<String> {
     if !problems.is_empty() {
         return problems;
     }
-    for target in [Target::Odt, Target::Docx, Target::Odp] {
+    for target in [Target::Odt, Target::Docx, Target::Odp, Target::Pptx] {
         // What runs off a slide is not shown, and is reported.
-        if target == Target::Odp && !doc.too_full.is_empty() {
+        if !doc.too_full(target).is_empty() {
             continue;
         }
         let package = dir.join(format!("{name}.{target}"));
@@ -1140,17 +1209,33 @@ fn page_problems(dir: &Path, doc: &Written) -> Vec<String> {
             docx.get(at)
         ));
     }
-    for line in numbered_lines(&file(Target::Odp, "pdf")) {
-        if odt.iter().any(|(_, text)| *text == line.1) && !odt.contains(&line) {
-            problems.push(format!("{name}: number on a slide not in the odt {line:?}"));
+    for target in SLIDES {
+        for line in numbered_lines(&file(target, "pdf")) {
+            if odt.iter().any(|(_, text)| *text == line.1) && !odt.contains(&line) {
+                problems.push(format!(
+                    "{name} to {target}: number on a slide not in the odt {line:?}"
+                ));
+            }
         }
+        let fodp = std::fs::read_to_string(dir.join(format!("{target}-fodp/{name}.fodp")))
+            .expect("the flat ODP");
+        let package = dir.join(format!("{name}.{target}"));
+        let height = match target {
+            Target::Pptx => {
+                let presentation = part(&package, "ppt/presentation.xml").expect("the deck");
+                let (_, size) = presentation.split_once("<p:sldSz ").expect("a size");
+                let (_, height) = size.split_once("cy=\"").expect("a height");
+                let height: f64 = height.split('"').next().unwrap().parse().expect("a number");
+                height / EMU_PER_CM
+            }
+            _ => ODP_HEIGHT,
+        };
+        problems.extend(
+            slide_problems(&fodp, height, &doc.too_full(target))
+                .into_iter()
+                .map(|problem| format!("{name} to {target}: {problem}")),
+        );
     }
-    let fodp = std::fs::read_to_string(file(Target::Odp, "fodp")).expect("the flat ODP");
-    problems.extend(
-        slide_problems(&fodp, &doc.too_full)
-            .into_iter()
-            .map(|problem| format!("{name} to odp: {problem}")),
-    );
     problems
 }
 
@@ -1181,7 +1266,7 @@ fn corpus_pages_show_everything() {
     for (target, extension) in TARGETS
         .map(|target| (target, "pdf"))
         .into_iter()
-        .chain([(Target::Odp, "fodp")])
+        .chain(SLIDES.map(|target| (target, "fodp")))
     {
         for part in 0..2 {
             let names = docs.iter().skip(part).step_by(2).map(|d| d.name.clone());

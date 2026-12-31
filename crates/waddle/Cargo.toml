@@ -1,6 +1,6 @@
 [package]
 name = "waddle"
-description = "Write ODT, DOCX, ODS, ODP and XLSX from DocLang and docling JSON"
+description = "Write ODT, DOCX, ODS, ODP, XLSX and PPTX from DocLang and docling JSON"
 homepage = "https://github.com/excelano/waddle"
 readme = "../../README.md"
 keywords = ["docling", "doclang", "odt", "docx", "converter"]
@@ -33,8 +33,8 @@ docling-core.workspace = true
 maintainer = "David M. Anderson <david.anderson@excelano.com>"
 extended-description = """
 waddle writes an OpenDocument or Office Open XML package from a docling
-DoclingDocument: DocLang, a DocLang archive, or docling JSON in, ODT, DOCX, ODS, ODP or XLSX
-out, offline and in pure Rust. docling.rs reads office documents and writes
+DoclingDocument: DocLang, a DocLang archive, or docling JSON in, ODT, DOCX, ODS, ODP, XLSX
+or PPTX out, offline and in pure Rust. docling.rs reads office documents and writes
 none; waddle is the writer. Output is deliberately plain, the document a
 well-structured Markdown file would give you opened in Writer or Word, and
 nothing is ever overwritten."""

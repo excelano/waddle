@@ -18,11 +18,12 @@ use std::path::Path;
 use std::process::Command;
 
 use docling::{DocumentConverter, InputFormat, SourceDocument};
+use docling_core::tree::{ItemTree, TreeKind};
 use docling_core::{
-    CaptionParent, DoclingDocument, InlineRun, Node, PictureDescription, Script,
+    CaptionParent, ContentLayer, DoclingDocument, InlineRun, Node, PictureDescription, Script,
     inline_paragraph_node,
 };
-use waddle_core::{Output, Target, docx, odp, ods, odt, xlsx};
+use waddle_core::{Output, Target, docx, odp, ods, odt, pptx, xlsx};
 
 /// A 16 by 12 grey PNG.
 const PNG: &[u8] = &[
@@ -40,6 +41,7 @@ fn read_back(target: Target, bytes: Vec<u8>) -> DoclingDocument {
         Target::Ods => InputFormat::Ods,
         Target::Odp => InputFormat::Odp,
         Target::Xlsx => InputFormat::Xlsx,
+        Target::Pptx => InputFormat::Pptx,
     };
     let source = SourceDocument::from_bytes(format!("t.{target}"), format, bytes);
     DocumentConverter::new()
@@ -57,6 +59,7 @@ fn trip(target: Target, doc: &DoclingDocument) -> (DoclingDocument, Output) {
         Target::Ods => ods::write(doc),
         Target::Odp => odp::write(doc),
         Target::Xlsx => xlsx::write(doc),
+        Target::Pptx => pptx::write(doc),
     }
     .expect("the package writes");
     let name = format!(
@@ -1371,6 +1374,310 @@ fn odp_frames_are_on_the_slide_and_apart() {
     assert!(bottom <= 15.75, "the last frame ends at {bottom}");
 }
 
+/// A deck of 4:3 slides as docling reads one from a PPTX or its own JSON: a
+/// `PageInfo` before each slide, from the second slide on a page break after
+/// it, and the slides as groups in the tree. The slides in `hidden` are not
+/// shown.
+fn deck(slides: Vec<Vec<Node>>, hidden: &[usize]) -> DoclingDocument {
+    let mut doc = DoclingDocument::new("t");
+    let mut tree = ItemTree::default();
+    for (i, children) in slides.into_iter().enumerate() {
+        let group = TreeKind::Group {
+            label: "chapter".into(),
+            name: format!("slide-{i}"),
+        };
+        let layer = hidden.contains(&i).then_some(ContentLayer::Invisible);
+        tree.add(None, layer, group);
+        doc.push(Node::PageInfo {
+            page_no: i + 1,
+            width: 9_144_000.0,
+            height: 6_858_000.0,
+        });
+        children.into_iter().for_each(|node| doc.push(node));
+        if i > 0 {
+            doc.push(Node::PageBreak);
+        }
+    }
+    doc.tree = Some(tree);
+    doc
+}
+
+/// What the slides hold, out of their groups and without its place.
+fn on_slides(nodes: &[Node]) -> Vec<Node> {
+    let on = |node: &Node| match node {
+        Node::Group { children, .. } => on_slides(children),
+        Node::Prov { inner, .. } | Node::Located { inner, .. } => {
+            on_slides(std::slice::from_ref(inner))
+        }
+        Node::PageInfo { .. } | Node::PageBreak => Vec::new(),
+        node => vec![node.clone()],
+    };
+    nodes.iter().flat_map(on).collect()
+}
+
+fn heading(level: u8, text: &str) -> Node {
+    Node::Heading {
+        level,
+        text: text.into(),
+    }
+}
+
+fn paragraph(text: &str) -> Node {
+    Node::Paragraph { text: text.into() }
+}
+
+fn titles(doc: &DoclingDocument) -> Vec<String> {
+    let title = |node| match node {
+        Node::Heading { level: 1, text } => Some(text),
+        _ => None,
+    };
+    on_slides(doc.nodes())
+        .into_iter()
+        .filter_map(title)
+        .collect()
+}
+
+/// The size of each slide.
+fn slide_sizes(doc: &DoclingDocument) -> Vec<(f32, f32)> {
+    let size = |node: &Node| match node {
+        Node::PageInfo { width, height, .. } => Some((*width, *height)),
+        _ => None,
+    };
+    doc.nodes().iter().filter_map(size).collect()
+}
+
+#[test]
+fn a_deck_keeps_its_slides() {
+    let doc = deck(
+        vec![
+            vec![heading(1, "First"), paragraph("one")],
+            vec![paragraph("two, without a title")],
+            vec![],
+            vec![paragraph("three"), heading(1, "Fourth")],
+        ],
+        &[],
+    );
+    let (odp, _) = trip(Target::Odp, &doc);
+    assert_eq!(titles(&odp), ["First", "Slide 2", "Slide 3", "Fourth"]);
+    let (pptx, _) = trip(Target::Pptx, &doc);
+    assert_eq!(titles(&pptx), ["First", "Fourth"]);
+    assert_eq!(slide_sizes(&pptx), [(9_144_000.0, 6_858_000.0); 4]);
+    assert_fixed_point_for(Target::Pptx, &pptx);
+}
+
+#[test]
+fn a_slide_that_is_not_shown_is_left_out() {
+    let hidden = Node::Furniture {
+        layer: ContentLayer::Invisible,
+        inner: Box::new(paragraph("not shown")),
+    };
+    let doc = deck(
+        vec![
+            vec![heading(1, "First")],
+            vec![hidden],
+            vec![heading(1, "Third")],
+        ],
+        &[1],
+    );
+    let (back, out) = trip(Target::Pptx, &doc);
+    assert_eq!(slide_sizes(&back).len(), 2);
+    assert_eq!(titles(&back), ["First", "Third"]);
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+}
+
+#[test]
+fn a_page_break_before_a_title_starts_one_slide() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "First");
+    doc.push(Node::PageBreak);
+    doc.add_heading(1, "Second");
+    doc.push(Node::PageBreak);
+    doc.add_paragraph("without a title");
+    let (odp, _) = trip(Target::Odp, &doc);
+    assert_eq!(titles(&odp), ["First", "Second", "Slide 3"]);
+    let (pptx, _) = trip(Target::Pptx, &doc);
+    assert_eq!(titles(&pptx), ["First", "Second"]);
+    assert_eq!(slide_sizes(&pptx), [(12_192_000.0, 6_858_000.0); 3]);
+}
+
+/// docling's PPTX reader returns text without its formatting, so the slide is
+/// read here.
+#[test]
+fn text_in_a_pptx_keeps_its_formatting() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_paragraph("**bold** *italic* ~~gone~~ `code` [a link](https://example.org/?a=1&b=2)");
+    doc.add_paragraph("[inside](#there)");
+    let (back, out) = trip(Target::Pptx, &doc);
+    let slide = package_part(&out.bytes, "ppt/slides/slide1.xml");
+    for run in [
+        " b=\"1\"></a:rPr><a:t>bold<",
+        " i=\"1\"></a:rPr><a:t>italic<",
+        " strike=\"sngStrike\"></a:rPr><a:t>gone<",
+        "<a:latin typeface=\"Consolas\"/><a:cs typeface=\"Consolas\"/></a:rPr><a:t>code<",
+        "<a:hlinkClick r:id=\"rId2\"/></a:rPr><a:t>a link<",
+        "\"></a:rPr><a:t>inside<",
+    ] {
+        assert!(slide.contains(run), "{run}: {slide}");
+    }
+    let rels = package_part(&out.bytes, "ppt/slides/_rels/slide1.xml.rels");
+    assert!(rels.contains("Target=\"https://example.org/?a=1&amp;b=2\" TargetMode=\"External\""));
+    assert_eq!(on_slides(back.nodes()).len(), 2);
+    assert_fixed_point_for(Target::Pptx, &back);
+}
+
+#[test]
+fn pptx_lists_have_their_numbers() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "Lists");
+    for node in [
+        item(true, 3, true, 0, "three"),
+        item(true, 4, false, 0, "four"),
+        item(false, 1, true, 1, "under four"),
+        item(true, 5, false, 0, "five"),
+        item(true, 1, true, 0, "one"),
+        item(true, 2, false, 0, "two"),
+    ] {
+        doc.push(node);
+    }
+    doc.add_paragraph("Between.");
+    doc.push(item(true, 1, true, 0, "one again"));
+    let (back, out) = trip(Target::Pptx, &doc);
+    assert_fixed_point_for(Target::Pptx, &back);
+    let expected = [
+        "Lists",
+        "3. three",
+        "4. four",
+        "\u{25e6} under four",
+        "5. five",
+        "1. one",
+        "2. two",
+        "Between.",
+        "1. one again",
+    ];
+    let markdown = back.export_to_markdown();
+    for line in expected.iter().skip(1).filter(|l| !l.contains("under")) {
+        assert!(markdown.contains(line), "{line}: {markdown}");
+    }
+    let Some(pdf) = converted("lists.pptx", &out.bytes, "pdf", "pdf") else {
+        return;
+    };
+    let Some(lines) = pdf_lines(&pdf) else {
+        return;
+    };
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn a_bullet_after_a_number_is_a_bullet_in_pptx() {
+    // The second list starts at a depth below the item that follows it.
+    for depth in [0, 1] {
+        let mut doc = DoclingDocument::new("t");
+        doc.push(item(true, 1, true, depth, "one"));
+        doc.push(item(false, 1, false, 0, "bullet"));
+        let (back, _) = trip(Target::Pptx, &doc);
+        let ordered: Vec<bool> = on_slides(back.nodes())
+            .iter()
+            .filter_map(|node| match node {
+                Node::ListItem { ordered, .. } => Some(*ordered),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ordered, [true, false], "depth {depth}");
+    }
+}
+
+/// The reader has the paragraphs of a cell as the lines of its text.
+#[test]
+fn the_paragraphs_of_a_cell_stay_apart_in_pptx() {
+    let mut doc = DoclingDocument::new("t");
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![vec!["one\ntwo".into(), "three".into()]],
+        ..Default::default()
+    }));
+    let (back, _) = trip(Target::Pptx, &doc);
+    let nodes = on_slides(back.nodes());
+    let Node::Table(table) = &nodes[0] else {
+        panic!("{nodes:?}");
+    };
+    assert_eq!(table.rows, [["one\ntwo", "three"]]);
+}
+
+#[test]
+fn a_table_and_a_picture_on_a_pptx_slide_come_back() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_heading(1, "Both");
+    let row = |cells: [&str; 3]| cells.map(String::from).to_vec();
+    let flags = |rows: [[bool; 3]; 3]| rows.map(|row| row.to_vec()).to_vec();
+    doc.push(Node::Table(docling_core::Table {
+        rows: vec![
+            row(["Name", "Both", "Both"]),
+            row(["tall", "a", "b"]),
+            row(["tall", "c", "d"]),
+        ],
+        structure: Some(docling_core::TableStructure {
+            header_row: vec![true, false, false],
+            col_continuation: flags([[false, false, true], [false; 3], [false; 3]]),
+            row_continuation: flags([[false; 3], [false; 3], [true, false, false]]),
+            row_header: Vec::new(),
+            col_header: Vec::new(),
+        }),
+        ..Default::default()
+    }));
+    doc.push(Node::Picture {
+        caption: Some("A caption".into()),
+        caption_href: None,
+        image: Some(docling_core::PictureImage {
+            mimetype: "image/png".into(),
+            width: 16,
+            height: 12,
+            data: PNG.to_vec(),
+            dpi: 96,
+            display_size: None,
+        }),
+        classification: None,
+        caption_parent: CaptionParent::Body,
+        caption_location: None,
+        description: Some(PictureDescription::alt_text("What it shows")),
+    });
+    let (back, _) = trip(Target::Pptx, &doc);
+    let nodes = on_slides(back.nodes());
+    assert_eq!(nodes.len(), 4, "{nodes:?}");
+    let Node::Table(table) = &nodes[1] else {
+        panic!("{:?}", nodes[1]);
+    };
+    let Node::Table(source) = &doc.nodes()[1] else {
+        unreachable!()
+    };
+    assert_eq!(table.rows, source.rows);
+    let spans = |table: &docling_core::Table| {
+        let cells = table.derive_cells().into_iter();
+        cells
+            .map(|c| {
+                (
+                    c.start_row,
+                    c.start_col,
+                    c.row_span,
+                    c.col_span,
+                    c.column_header,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(spans(table), spans(source));
+    let Node::Picture {
+        image, description, ..
+    } = &nodes[3]
+    else {
+        panic!("{:?}", nodes[3]);
+    };
+    assert_eq!(image.as_ref().expect("its bytes").data, PNG);
+    assert_eq!(
+        description.as_ref().expect("its description").text,
+        "What it shows"
+    );
+    assert_fixed_point_for(Target::Pptx, &back);
+}
+
 #[test]
 fn odp_an_untitled_slide_comes_back_named() {
     let mut doc = DoclingDocument::new("t");
@@ -1611,7 +1918,7 @@ fn a_header_a_footer_and_a_comment_come_back_where_they_were() {
 #[test]
 fn a_slide_and_a_sheet_report_the_header_and_the_footer() {
     let doc = with_a_margin(&[1]);
-    for target in [Target::Odp, Target::Ods, Target::Xlsx] {
+    for target in [Target::Odp, Target::Ods, Target::Xlsx, Target::Pptx] {
         let (_, out) = trip(target, &doc);
         let warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
         for expected in [
@@ -1728,6 +2035,22 @@ fn a_shortened_sheet_name_does_not_end_in_a_space() {
     );
 }
 
+fn item(ordered: bool, number: u64, first_in_list: bool, level: u8, text: &str) -> Node {
+    Node::ListItem {
+        ordered,
+        number,
+        first_in_list,
+        text: text.into(),
+        level,
+        marker: None,
+        location: None,
+        dclx: None,
+        split: None,
+        href: None,
+        layer: None,
+    }
+}
+
 fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
     Node::ListItem {
         ordered: marker.is_none(),
@@ -1792,19 +2115,6 @@ fn each_numbered_list_starts_at_its_own_number() {
 /// it had at that depth.
 #[test]
 fn a_nested_list_shows_its_own_markers() {
-    let item = |ordered, number, first_in_list, level, text: &str| Node::ListItem {
-        ordered,
-        number,
-        first_in_list,
-        text: text.into(),
-        level,
-        marker: None,
-        location: None,
-        dclx: None,
-        split: None,
-        href: None,
-        layer: None,
-    };
     let mut doc = DoclingDocument::new("t");
     for node in [
         item(false, 1, true, 0, "bullet"),
@@ -2079,19 +2389,6 @@ fn a_formula_in_an_item_or_a_cell_has_no_dollar_signs() {
 
 #[test]
 fn odp_lists_keep_their_numbers_and_their_nesting() {
-    let item = |ordered, number, first_in_list, level, text: &str| Node::ListItem {
-        ordered,
-        number,
-        first_in_list,
-        text: text.into(),
-        level,
-        marker: None,
-        location: None,
-        dclx: None,
-        split: None,
-        href: None,
-        layer: None,
-    };
     let mut doc = DoclingDocument::new("t");
     doc.add_heading(1, "Lists");
     for node in [

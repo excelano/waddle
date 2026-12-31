@@ -10,24 +10,26 @@
 
 use crate::measure::{BOLD, Font, Need, column_widths, ems, is_wide};
 
-/// A 16:9 slide, in centimeters as every length here.
-pub(super) const PAGE_WIDTH: f64 = 28.0;
-pub(super) const PAGE_HEIGHT: f64 = 15.75;
-pub(super) const LEFT: f64 = 1.4;
-pub(super) const WIDTH: f64 = PAGE_WIDTH - 2.0 * LEFT;
+/// A slide's width. Every length here is in centimeters on a slide this wide,
+/// and a writer with another width scales them all.
+pub const PAGE_WIDTH: f64 = 28.0;
+/// The height that makes it a 16:9 slide.
+pub const PAGE_HEIGHT: f64 = 15.75;
+pub const LEFT: f64 = 1.4;
+pub const WIDTH: f64 = PAGE_WIDTH - 2.0 * LEFT;
 const TOP: f64 = 0.8;
-const BOTTOM: f64 = PAGE_HEIGHT - 0.8;
+const MARGIN_BELOW: f64 = 0.8;
 const GAP: f64 = 0.4;
 
 /// The space inside a table cell at the sides, and at the top and bottom.
-pub(super) const CELL_SIDE: f64 = 0.25;
-pub(super) const CELL_EDGE: f64 = 0.13;
+pub const CELL_SIDE: f64 = 0.25;
+pub const CELL_EDGE: f64 = 0.13;
 /// The space under a paragraph, in ems.
-pub(super) const PARAGRAPH_GAP: f64 = 0.3;
+pub const PARAGRAPH_GAP: f64 = 0.3;
 /// A heading's size against the text's.
-pub(super) const HEADING_SCALE: f64 = 1.2;
+pub const HEADING_SCALE: f64 = 1.2;
 /// How much further in each level of a list is.
-pub(super) const LIST_INDENT: f64 = 0.9;
+pub const LIST_INDENT: f64 = 0.9;
 
 /// The text sizes tried, in points.
 const SIZES: [f64; 6] = [18.0, 16.0, 14.0, 12.0, 11.0, 10.0];
@@ -46,7 +48,7 @@ const WIDE_LINE_HEIGHT: f64 = 1.48;
 
 /// A paragraph as the layout sees it.
 #[derive(Debug, Clone)]
-pub(super) struct Line {
+pub struct Line {
     pub text: String,
     /// How much of it is bold, from 0 to 1.
     pub bold: f64,
@@ -78,13 +80,13 @@ impl Line {
     }
 }
 
-fn height_of(lines: &[Line], size: f64, width: f64) -> f64 {
+pub fn height_of(lines: &[Line], size: f64, width: f64) -> f64 {
     lines.iter().map(|line| line.height(size, width)).sum()
 }
 
 /// What a frame holds.
 #[derive(Debug)]
-pub(super) enum Content {
+pub enum Content {
     Text(Vec<Line>),
     Table {
         columns: Vec<f64>,
@@ -97,9 +99,10 @@ pub(super) enum Content {
 }
 
 impl Content {
-    /// A picture no larger than the slide has room for.
-    pub(super) fn picture(width: f64, height: f64) -> Self {
-        let scale = (WIDTH / width).min((BOTTOM - TOP) / height).min(1.0);
+    /// A picture no larger than a slide of a height has room for.
+    pub fn picture(width: f64, height: f64, page_height: f64) -> Self {
+        let room = page_height - TOP - MARGIN_BELOW;
+        let scale = (WIDTH / width).min(room / height).min(1.0);
         Content::Picture {
             width: width * scale,
             height: height * scale,
@@ -111,17 +114,8 @@ impl Content {
         match self {
             Content::Text(lines) => (WIDTH, height_of(lines, text, WIDTH)),
             Content::Table { columns, rows } => {
-                let row_height = |row: &Vec<Vec<Line>>| {
-                    let em = text * CM_PER_POINT;
-                    // The space under a cell's last paragraph is not shown.
-                    let empty = (LINE_HEIGHT + PARAGRAPH_GAP) * em;
-                    let cells = row
-                        .iter()
-                        .zip(columns)
-                        .map(|(lines, width)| height_of(lines, text, width - 2.0 * CELL_SIDE));
-                    cells.fold(empty, f64::max) - PARAGRAPH_GAP * em + 2.0 * CELL_EDGE
-                };
-                (WIDTH, rows.iter().map(row_height).sum())
+                let height = |row: &Vec<Vec<Line>>| row_height(row, columns, text);
+                (WIDTH, rows.iter().map(height).sum())
             }
             Content::Picture { width, height } => {
                 let scale = (highest / height).min(1.0);
@@ -131,8 +125,20 @@ impl Content {
     }
 }
 
+/// The height of a table's row with text of a size.
+pub fn row_height(row: &[Vec<Line>], columns: &[f64], text: f64) -> f64 {
+    let em = text * CM_PER_POINT;
+    // The space under a cell's last paragraph is not shown.
+    let empty = (LINE_HEIGHT + PARAGRAPH_GAP) * em;
+    let cells = row
+        .iter()
+        .zip(columns)
+        .map(|(lines, width)| height_of(lines, text, width - 2.0 * CELL_SIDE));
+    cells.fold(empty, f64::max) - PARAGRAPH_GAP * em + 2.0 * CELL_EDGE
+}
+
 /// The widths of a table's columns, for text of the size in the middle.
-pub(super) fn columns(rows: &[Vec<Vec<Line>>]) -> Vec<f64> {
+pub fn columns(rows: &[Vec<Vec<Line>>]) -> Vec<f64> {
     const EM: f64 = 14.0 * CM_PER_POINT;
     let count = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut needs = vec![Need::default(); count];
@@ -148,14 +154,14 @@ pub(super) fn columns(rows: &[Vec<Vec<Line>>]) -> Vec<f64> {
 
 /// A frame's place on the slide.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Place {
+pub struct Place {
     pub top: f64,
     pub width: f64,
     pub height: f64,
 }
 
 #[derive(Debug)]
-pub(super) struct Layout {
+pub struct Layout {
     pub title_size: f64,
     pub text_size: f64,
     pub title: Place,
@@ -164,7 +170,8 @@ pub(super) struct Layout {
     pub overflows: bool,
 }
 
-pub(super) fn layout(title: &[Line], frames: &[Content]) -> Layout {
+pub fn layout(title: &[Line], frames: &[Content], page_height: f64) -> Layout {
+    let bottom = page_height - MARGIN_BELOW;
     let title_lines = |size: f64| {
         let room = WIDTH / (size * CM_PER_POINT);
         title.iter().map(|line| line.wrapped(room)).sum::<usize>()
@@ -203,12 +210,12 @@ pub(super) fn layout(title: &[Line], frames: &[Content]) -> Layout {
         SIZES
             .into_iter()
             .map(|text| (text, highest))
-            .find(|&(text, highest)| place(text, highest).1 <= BOTTOM)
+            .find(|&(text, highest)| place(text, highest).1 <= bottom)
     });
     let (text_size, mut highest) = fitting.unwrap_or((smallest, least));
     if fitting.is_some() {
         // The pictures take the room that is left.
-        while highest < PAGE_HEIGHT && place(text_size, highest + PICTURE_STEP).1 <= BOTTOM {
+        while highest < page_height && place(text_size, highest + PICTURE_STEP).1 <= bottom {
             highest += PICTURE_STEP;
         }
     }
@@ -218,7 +225,7 @@ pub(super) fn layout(title: &[Line], frames: &[Content]) -> Layout {
         text_size,
         title,
         frames,
-        overflows: end > PAGE_HEIGHT,
+        overflows: end > page_height,
     }
 }
 
@@ -257,6 +264,8 @@ fn wrapped_line(text: &str, room: f64) -> usize {
 mod tests {
     use super::*;
 
+    const BOTTOM: f64 = PAGE_HEIGHT - MARGIN_BELOW;
+
     fn text(paragraphs: usize) -> Content {
         let line = Line {
             text: "Some words that go on for a while.".into(),
@@ -273,8 +282,8 @@ mod tests {
 
     #[test]
     fn a_full_slide_gets_smaller_text() {
-        let roomy = layout(&[], &[text(3)]);
-        let full = layout(&[], &[text(20)]);
+        let roomy = layout(&[], &[text(3)], PAGE_HEIGHT);
+        let full = layout(&[], &[text(20)], PAGE_HEIGHT);
         assert_eq!(roomy.text_size, SIZES[0]);
         assert!(full.text_size < roomy.text_size);
         assert!(!full.overflows && bottom(&full) <= BOTTOM);
@@ -282,15 +291,15 @@ mod tests {
 
     #[test]
     fn a_slide_too_full_at_the_smallest_size_overflows() {
-        let layout = layout(&[], &[text(200)]);
+        let layout = layout(&[], &[text(200)], PAGE_HEIGHT);
         assert_eq!(layout.text_size, SIZES[SIZES.len() - 1]);
         assert!(layout.overflows && bottom(&layout) > PAGE_HEIGHT);
     }
 
     #[test]
     fn a_picture_shrinks_into_the_room_beside_the_text() {
-        let picture = Content::picture(60.0, 60.0);
-        let layout = layout(&[], &[text(3), picture, text(1)]);
+        let picture = Content::picture(60.0, 60.0, PAGE_HEIGHT);
+        let layout = layout(&[], &[text(3), picture, text(1)], PAGE_HEIGHT);
         assert!(!layout.overflows && bottom(&layout) <= BOTTOM + 1e-9);
         for pair in layout.frames.windows(2) {
             assert!(pair[0].top + pair[0].height < pair[1].top);

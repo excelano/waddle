@@ -51,11 +51,25 @@ pub fn fit(image: Option<&PictureImage>, width: f64) -> (f64, f64) {
     }
 }
 
+/// The PNG to show in place of an SVG picture, when the feature that draws
+/// one is built in and the SVG draws.
+#[cfg(feature = "svg-fallback")]
+pub fn fallback_png(media_type: &str, bytes: &[u8], size_in: (f64, f64)) -> Option<Vec<u8>> {
+    (media_type == "image/svg+xml")
+        .then(|| svg_to_png(bytes, size_in))
+        .flatten()
+}
+
+#[cfg(not(feature = "svg-fallback"))]
+pub fn fallback_png(_: &str, _: &[u8], _: (f64, f64)) -> Option<Vec<u8>> {
+    None
+}
+
 /// An SVG drawn as a PNG at twice 96 dpi for its size on the page, in the
 /// system's fonts, loaded once. `None` when the SVG does not parse or draws
 /// at no size.
 #[cfg(feature = "svg-fallback")]
-pub fn svg_to_png(svg: &[u8], (width_in, height_in): (f64, f64)) -> Option<Vec<u8>> {
+fn svg_to_png(svg: &[u8], (width_in, height_in): (f64, f64)) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
     use std::sync::{Arc, OnceLock};
 

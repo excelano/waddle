@@ -14,7 +14,7 @@ waddle --install-skill | --uninstall-skill
 | Flag | Effect |
 |---|---|
 | `<INPUT>` | a `.dclg`, `.dclx` or docling JSON file; `-` reads standard input |
-| `--to <FORMAT>` | `odt`, `docx`, `ods`, `odp` or `xlsx`, required |
+| `--to <FORMAT>` | `odt`, `docx`, `ods`, `odp`, `xlsx` or `pptx`, required |
 | `-o, --output <PATH>` | a file to write, or an existing directory to write into; the default is beside the input with the target's extension; required with `-` |
 | `--dry-run` | print `would write PATH` and the warnings; write nothing |
 | `--strict` | refuse to write, exit 1, if any node would be dropped or degraded |
@@ -53,7 +53,7 @@ waddle: 3 nodes dropped or degraded:
 ```
 
 The node names are DocLang's: `paragraph`, `list_item`, `picture`, `furniture`,
-`comment_section`, `page_furniture`, and beside them `slide` for one of an ODP and
+`comment_section`, `page_furniture`, and beside them `slide` for one of an ODP or a PPTX and
 `page_header` and `page_footer`. The reasons are: `dropped, on the <layer> layer`
 for content on the furniture, notes or invisible layer; `dropped, not supported by this
 target` for a node the release has no construct for; `written as a placeholder` for a
@@ -101,21 +101,24 @@ dropped, and a link is its text with the address after it in parentheses. Spans 
 footnotes are not either. XLSX caps a sheet name at 31 characters, and a document with no
 table gets one empty sheet, because Excel refuses a workbook with none.
 
-ODP: a level 1 heading starts a slide and becomes its title, a page break starts a slide
-with no title, and a document with neither is one slide. Deeper headings, text, lists,
+ODP and PPTX: a deck that docling read, straight from JSON, keeps its slides, without the
+ones hidden in PowerPoint. In any other document a level 1 heading starts a slide and
+becomes its title, a page break starts a slide with no title, and a document with neither is
+one slide. Deeper headings, text, lists,
 tables and pictures go on the slide in order, one under another, and a full slide gets
 smaller text, down to 10 pt; a
-block nested in a table cell is written as its text.
+block nested in a table cell is written as its text. A slide is 16:9; a PPTX from a deck
+that docling read has that deck's size.
 
 ## The library
 
 ```rust
-let out = waddle_core::odt::write(&doc)?;   // or docx, ods, odp, xlsx
+let out = waddle_core::odt::write(&doc)?;   // or docx, ods, odp, xlsx, pptx
 std::fs::write("report.odt", &out.bytes)?;
 for warning in &out.warnings { eprintln!("{warning}"); }
 ```
 
 `waddle_core` re-exports `docling_core`, so a caller uses the model version the crate was
 built against. `Output { bytes, warnings }`; `Warning { node, reason }` with
-`Reason::{Layer(&str), Unsupported, Placeholder, Recording, TooFull(usize)}`; `Target::{Odt, Docx, Ods, Odp, Xlsx}` with
+`Reason::{Layer(&str), Unsupported, Placeholder, Recording, TooFull(usize)}`; `Target::{Odt, Docx, Ods, Odp, Xlsx, Pptx}` with
 `extension()` and `media_type()`.
