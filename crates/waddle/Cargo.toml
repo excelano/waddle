@@ -1,7 +1,6 @@
 [package]
 name = "waddle"
 description = "Write ODT, DOCX, ODS, ODP, XLSX, PPTX and PDF from DocLang and docling JSON"
-homepage = "https://github.com/excelano/waddle"
 readme = "../../README.md"
 keywords = ["docling", "doclang", "odt", "docx", "converter"]
 categories = ["command-line-utilities", "text-processing"]
