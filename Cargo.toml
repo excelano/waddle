@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/waddle-core", "crates/waddle-pdf", "crates/waddle"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.10.1"
 edition = "2024"
 authors = ["David M. Anderson"]
 license = "MIT"
@@ -12,8 +12,8 @@ repository = "https://github.com/excelano/waddle"
 rust-version = "1.92"
 
 [workspace.dependencies]
-waddle-core = { path = "crates/waddle-core", version = "0.10.0" }
-waddle-pdf = { path = "crates/waddle-pdf", version = "0.10.0" }
+waddle-core = { path = "crates/waddle-core", version = "0.10.1" }
+waddle-pdf = { path = "crates/waddle-pdf", version = "0.10.1" }
 # The layout, the fonts and the tags of a PDF, over the same ODF model the
 # Odox applications have.
 odox-core = "0.21.0"
