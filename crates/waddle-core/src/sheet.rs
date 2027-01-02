@@ -13,7 +13,7 @@
 
 use docling_core::{ContentLayer, DoclingDocument, Node, Table};
 
-use crate::inline::{Formulas, is_blank};
+use crate::inline::{Dialect, is_blank};
 use crate::margin::Margin;
 use crate::node::track_lead;
 use crate::report::{Reason, Warning};
@@ -34,7 +34,7 @@ pub fn collect(doc: &DoclingDocument, name_limit: usize) -> (Vec<Sheet>, Vec<War
         warnings: Vec::new(),
         name_limit,
         group_name: None,
-        formulas: Formulas::of(doc),
+        dialect: Dialect::of(doc),
     };
     walk.nodes(doc.nodes());
     walk.warnings.extend(Margin::unlisted(doc));
@@ -63,7 +63,7 @@ struct Walk {
     /// table's caption, so without this a second trip would have no name left
     /// to give the sheet and would not land where the first one did.
     group_name: Option<String>,
-    formulas: Formulas,
+    dialect: Dialect,
 }
 
 impl Walk {
@@ -201,7 +201,7 @@ impl Walk {
     /// A cell's text without its Markdown: a sheet has no runs to format, and
     /// a link is its text with the address after it.
     fn plain(&self, text: &str) -> String {
-        let runs = self.formulas.markdown(text);
+        let runs = self.dialect.markdown(text);
         // A cell with nothing but a picture keeps docling's marker for it: an
         // empty one is a hole the ODS reader parts the table on.
         if is_blank(&runs) {

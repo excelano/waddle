@@ -323,7 +323,7 @@ fn svg_comes_back(target: Target) -> bool {
 
 /// The corpus documents with a link to an anchor on a heading, which the DOCX
 /// reader returns as a link to the heading's own identifier. DESIGN.md §6.
-const LINKS_RENAMED_IN_DOCX: &[&str] = &["link_places.html"];
+const LINKS_RENAMED_IN_DOCX: &[&str] = &["link_places.html", "wiki_duck.html"];
 
 /// The corpus documents that differ after a second trip for a reason of their
 /// own. DESIGN.md §6.
@@ -332,12 +332,9 @@ const LINKS_RENAMED_IN_DOCX: &[&str] = &["link_places.html"];
 ///   returns no anchor for the block.
 /// - `poi_word6_sections2.doc`: the PPTX reader returns a tab between two
 ///   formats in its Markdown and not in its runs.
-/// - `unclosed_inline_table.html`: the ODP reader returns no header band, so
-///   the next trip writes the first row as a header, in bold.
 const SECOND_TRIP: &[(Target, &str)] = &[
     (Target::Docx, "link_places.html"),
     (Target::Pptx, "poi_word6_sections2.doc"),
-    (Target::Odp, "unclosed_inline_table.html"),
 ];
 
 /// The corpus documents with an entity shown as text in a cell, which the PPTX
@@ -699,23 +696,30 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     body_text(doc.nodes(), &mut pieces, &mut anchors);
     let mut back_pieces = Vec::new();
     body_text(back.nodes(), &mut back_pieces, &mut HashSet::new());
-    let haystack = spaced_words(
-        &back_pieces
-            .iter()
-            .map(|p| p.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
+    // docling puts a space of its own between two runs of a PPTX.
+    let comparable = |text: &str| match target {
+        Target::Pptx => words(text),
+        _ => spaced_words(text),
+    };
+    let renamed = target == Target::Docx && LINKS_RENAMED_IN_DOCX.contains(&name.as_str());
+    if renamed {
+        anchors.clear();
+    }
+    let returned = |piece: &Piece| match renamed {
+        true => as_the_reader_returns(target, piece, &anchors),
+        false => piece.text.clone(),
+    };
+    let haystack = back_pieces.iter().map(returned).collect::<Vec<_>>();
+    let haystack = comparable(&haystack.join(" "));
     let missing: Vec<&Piece> = pieces
         .iter()
         .filter(|p| {
-            let w = spaced_words(&as_the_reader_returns(target, p, &anchors));
+            let w = comparable(&as_the_reader_returns(target, p, &anchors));
             !w.is_empty() && !haystack.contains(&w)
         })
         .collect();
     let mut problems = Vec::new();
-    let renamed = target == Target::Docx && LINKS_RENAMED_IN_DOCX.contains(&name.as_str());
-    if !missing.is_empty() && keeps_prose(target) && !renamed {
+    if !missing.is_empty() && keeps_prose(target) {
         problems.push(format!(
             "{} of {} text pieces missing after the trip, first: {:?}",
             missing.len(),
@@ -759,6 +763,11 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     }
     let again = read_back(target, &name, write(target, &back)?.bytes)?;
     let second = |node: &Node| {
+        // The ODP reader returns no header band, so the next trip writes the
+        // first row as a header, in bold.
+        if let (Target::Odp, Node::Table(table)) = (target, node) {
+            return format!("{:?}", table.rows).replace("**", "");
+        }
         let seen = shape(node);
         if target == Target::Docx {
             seen.replace(&shape_of(docx_placeholder()), "image: None")

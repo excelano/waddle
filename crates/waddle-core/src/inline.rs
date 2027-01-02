@@ -20,7 +20,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use docling_core::tree::TreeKind;
+use docling_core::tree::{TreeItem, TreeKind};
 use docling_core::{DoclingDocument, InlineRun, Script, ScriptRun};
 
 /// One run of text with one formatting.
@@ -234,23 +234,64 @@ pub fn from_markdown(text: &str) -> Vec<Run> {
     out
 }
 
-/// The LaTeX of every formula in the document's text. A list item, a heading
-/// and a table cell have theirs as `$...$` in their Markdown, where only the
-/// item tree tells a formula from a price.
+/// What the item tree says about the document's Markdown and the Markdown
+/// does not.
 #[derive(Default)]
-pub struct Formulas(HashSet<String>);
+pub struct Dialect {
+    /// The LaTeX of every formula in the text. A list item, a heading and a
+    /// table cell have theirs as `$...$`, like a price.
+    formulas: HashSet<String>,
+    /// Whether docling put a space of its own between every two runs. The PPTX
+    /// reader keeps the spaces of its runs and does not say so in the tree,
+    /// and docling then joins them as if they had been trimmed.
+    joined: bool,
+}
 
-impl Formulas {
-    pub fn of(doc: &DoclingDocument) -> Formulas {
-        let tree = doc.item_tree();
-        let items = tree.iter().flat_map(|tree| &tree.items);
-        let latex = items.filter_map(|item| match &item.kind {
-            TreeKind::Text { label, text, .. } if label == "formula" => {
-                Some(text.trim().to_string())
-            }
+impl Dialect {
+    pub fn of(doc: &DoclingDocument) -> Dialect {
+        let Some(tree) = doc.item_tree() else {
+            return Dialect::default();
+        };
+        let text = |item: &TreeItem, wanted: &str| match &item.kind {
+            TreeKind::Text { label, text, .. } if label == wanted => Some(text.clone()),
             _ => None,
+        };
+        let latex = tree.items.iter().filter_map(|item| text(item, "formula"));
+        let latex = latex.map(|latex| latex.trim().to_string());
+        let is_inline = |item: &&TreeItem| matches!(&item.kind, TreeKind::Group { label, .. } if label == "inline");
+        let mut runs = tree.items.iter().filter(is_inline).flat_map(|group| {
+            let children = group.children.iter().map(|&c| &tree.items[c]);
+            children.filter_map(|item| match &item.kind {
+                TreeKind::Text { text, .. } => Some(text),
+                _ => None,
+            })
         });
-        Formulas(latex.filter(|latex| !latex.is_empty()).collect())
+        Dialect {
+            formulas: latex.filter(|latex| !latex.is_empty()).collect(),
+            joined: !tree.inline_whitespace
+                && crate::slides::is_deck(doc)
+                && runs.any(|text| text.trim() != text),
+        }
+    }
+
+    /// The runs of an inline group.
+    pub fn group(&self, md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
+        from_group(md_text, runs, self.joined)
+    }
+
+    /// The runs of a list item, whose Markdown docling joins like a group's.
+    pub fn item(&self, text: &str) -> Vec<Run> {
+        let mut runs = self.markdown(text);
+        if self.joined {
+            for i in 1..runs.len() {
+                if runs[i].text.starts_with(' ') {
+                    runs[i].text.remove(0);
+                } else if runs[i - 1].text.ends_with(' ') {
+                    runs[i - 1].text.pop();
+                }
+            }
+        }
+        runs
     }
 
     /// The runs of a text in docling's Markdown dialect, its formulas without
@@ -264,7 +305,9 @@ impl Formulas {
             aside.push_str(before);
             let formula = ["$$", "$"].into_iter().find_map(|delimiter| {
                 let (latex, after) = from.strip_prefix(delimiter)?.split_once(delimiter)?;
-                self.0.contains(latex.trim()).then_some((latex, after))
+                self.formulas
+                    .contains(latex.trim())
+                    .then_some((latex, after))
             });
             if let Some((latex, after)) = formula {
                 aside.push(VERBATIM);
@@ -681,7 +724,7 @@ mod tests {
             hyperlink: Some("https://x.org/".into()),
             ..InlineRun::default()
         }];
-        let merged = from_group("[*see* it](https://x.org/)", &runs);
+        let merged = from_group("[*see* it](https://x.org/)", &runs, false);
         assert_eq!(merged[0].text, "*see* it");
         assert_eq!(merged[0].href.as_deref(), Some("https://x.org/"));
     }
@@ -702,7 +745,7 @@ mod tests {
             ("**b**  \nafter", "\n"),
             ("**b**  after", " "),
         ] {
-            let text: String = from_group(markdown, &[bold.clone(), after.clone()])
+            let text: String = from_group(markdown, &[bold.clone(), after.clone()], false)
                 .iter()
                 .map(|r| r.text.as_str())
                 .collect();
@@ -806,7 +849,8 @@ mod tests {
 /// formula, and code the Markdown has as written, are the same characters on
 /// both sides, delimiters aside, so neither is read as Markdown. If the two
 /// sides do not align, the runs are used as they are.
-pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
+/// Of a `joined` group, one space between two runs is docling's.
+fn from_group(md_text: &str, runs: &[InlineRun], joined: bool) -> Vec<Run> {
     let structured = from_inline_runs(runs);
     let (md_text, verbatim) = set_verbatim_aside(md_text, runs);
     let mut verbatim = verbatim.into_iter();
@@ -852,7 +896,14 @@ pub fn from_group(md_text: &str, runs: &[InlineRun]) -> Vec<Run> {
     let mut prev: Option<&str> = None;
     for run in structured {
         let gap = (trimmed && at > 0 && !run.text.starts_with(char::is_whitespace))
-            .then(|| gap(&marks[at - 1].2))
+            .then(|| {
+                let space = marks[at - 1].2.as_str();
+                gap(if joined {
+                    space.strip_prefix(' ').unwrap_or(space)
+                } else {
+                    space
+                })
+            })
             .flatten()
             .filter(|_| {
                 out.last()
@@ -951,7 +1002,7 @@ mod group_tests {
             run("x_{1}", false, true),
             run(".", false, false),
         ];
-        let merged = from_group("If `a &lt; *b*` then $x_{1}$.", &runs);
+        let merged = from_group("If `a &lt; *b*` then $x_{1}$.", &runs, false);
         let text: String = merged.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(text, "If a &lt; *b* then x_{1}.");
     }
@@ -973,7 +1024,7 @@ mod group_tests {
                 ..Default::default()
             },
         ];
-        let merged = from_group("See [the spec](https://x.org/) now", &runs);
+        let merged = from_group("See [the spec](https://x.org/) now", &runs, false);
         assert_eq!(
             merged,
             vec![
@@ -1018,7 +1069,7 @@ mod group_tests {
                 ..Default::default()
             },
         ];
-        let merged = from_group("Some *italic* **bold** underline", &runs);
+        let merged = from_group("Some *italic* **bold** underline", &runs, false);
         let text: String = merged.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(text, "Some italic bold underline");
         assert_eq!(merged.len(), 7);
@@ -1032,7 +1083,7 @@ mod group_tests {
             underline: true,
             ..Default::default()
         }];
-        let merged = from_group("**bold**", &runs);
+        let merged = from_group("**bold**", &runs, false);
         assert_eq!(
             merged,
             vec![Run {
@@ -1060,7 +1111,7 @@ mod group_tests {
                 ..Default::default()
             },
         ];
-        let merged = from_group("go [**there** now](u)", &runs);
+        let merged = from_group("go [**there** now](u)", &runs, false);
         let shape: Vec<(&str, Option<&str>)> = merged
             .iter()
             .map(|r| (r.text.as_str(), r.href.as_deref()))

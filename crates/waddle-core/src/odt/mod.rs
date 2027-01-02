@@ -11,7 +11,7 @@
 
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
-use crate::inline::{self, Formulas, Run, caption_runs, collapse_spaces, is_blank, plain};
+use crate::inline::{self, Dialect, Run, caption_runs, collapse_spaces, is_blank, plain};
 use crate::list::Style as ListStyle;
 use crate::margin::{Comment, Margin, Marks};
 use crate::measure::{TEXT_EM_IN, column_needs, column_widths};
@@ -63,7 +63,7 @@ pub fn write(doc: &DoclingDocument) -> Result<Output, Error> {
 pub fn write_in(doc: &DoclingDocument, language: Option<&Language>) -> Result<Output, Error> {
     let mut writer = Writer {
         margin: Margin::of(doc),
-        formulas: Formulas::of(doc),
+        dialect: Dialect::of(doc),
         ..Writer::default()
     };
     writer.nodes(&doc.nodes()[..crate::node::content_end(doc.nodes())]);
@@ -135,7 +135,7 @@ pub(super) struct Writer {
     bookmarks: Vec<String>,
     bookmark_names: std::collections::HashSet<String>,
     margin: Margin,
-    formulas: Formulas,
+    dialect: Dialect,
     /// The width in inches inside the table cell being written, if one is.
     cell_width: Option<f64>,
     warnings: Vec<Warning>,
@@ -275,13 +275,13 @@ impl Writer {
     fn node(&mut self, node: &Node) {
         match node {
             Node::Heading { level, text } => {
-                self.heading(*level, &collapse_spaces(self.formulas.markdown(text)))
+                self.heading(*level, &collapse_spaces(self.dialect.markdown(text)))
             }
             Node::Paragraph { text } | Node::ListText { text, .. } => {
-                self.paragraph("Text_20_body", &self.formulas.markdown(text))
+                self.paragraph("Text_20_body", &self.dialect.markdown(text))
             }
             Node::InlineGroup { runs, md_text, .. } => {
-                self.paragraph("Text_20_body", &inline::from_group(md_text, runs))
+                self.paragraph("Text_20_body", &self.dialect.group(md_text, runs))
             }
             Node::ScriptText { runs, .. } => {
                 self.paragraph("Text_20_body", &inline::from_script_runs(runs))
@@ -291,7 +291,7 @@ impl Writer {
                     text: if *checked { "☑ " } else { "☐ " }.to_string(),
                     ..Run::default()
                 }];
-                runs.extend(self.formulas.markdown(text));
+                runs.extend(self.dialect.markdown(text));
                 self.paragraph("Text_20_body", &runs);
             }
             // A single item outside a run of them, such as one under a wrapper.
@@ -433,7 +433,7 @@ impl Writer {
     /// docling's Markdown renders them in.
     fn table(&mut self, table: &Table, caption: Option<&str>) {
         if let Some(caption) = caption {
-            self.paragraph("Caption", &self.formulas.markdown(caption));
+            self.paragraph("Caption", &self.dialect.markdown(caption));
         }
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         if columns == 0 {
@@ -446,7 +446,7 @@ impl Writer {
         ));
         let around = self.cell_width;
         let widths = column_widths(
-            &column_needs(table, &self.formulas),
+            &column_needs(table, &self.dialect),
             around.unwrap_or(TEXT_WIDTH_IN),
             TEXT_EM_IN,
             CELL_SIDES_IN,
@@ -499,8 +499,7 @@ impl Writer {
                 // A typed cell reads back flat; an untyped one keeps its runs
                 // and links, which the reader calls rich. Formatting is only
                 // worth keeping where there is some.
-                let runs =
-                    blocks.map_or_else(|| self.formulas.markdown(&cell.text), |_| Vec::new());
+                let runs = blocks.map_or_else(|| self.dialect.markdown(&cell.text), |_| Vec::new());
                 let plain_cell = blocks.is_none()
                     && runs
                         .iter()
@@ -539,7 +538,7 @@ impl Writer {
         }
         self.body.push_str("</table:table>\n");
         for note in &table.footnotes {
-            self.paragraph("Text_20_body", &self.formulas.markdown(note));
+            self.paragraph("Text_20_body", &self.dialect.markdown(note));
         }
     }
 

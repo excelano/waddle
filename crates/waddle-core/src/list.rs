@@ -13,7 +13,7 @@
 
 use docling_core::Node;
 
-use crate::inline::{self, Formulas, Run, collapse_spaces, is_blank};
+use crate::inline::{Dialect, Run, collapse_spaces, is_blank};
 use crate::report::{Reason, Warning};
 
 /// One level of a list style: numbered or bullet, and where numbering
@@ -123,14 +123,14 @@ pub fn extent(nodes: &[Node]) -> usize {
 /// with a warning for the former.
 pub fn items<'a>(
     nodes: impl IntoIterator<Item = &'a Node>,
-    formulas: &Formulas,
+    dialect: &Dialect,
     warnings: &mut Vec<Warning>,
 ) -> Vec<Item> {
-    let item = |node| item(node, formulas, warnings);
+    let item = |node| item(node, dialect, warnings);
     nodes.into_iter().filter_map(item).collect()
 }
 
-fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option<Item> {
+fn item(node: &Node, dialect: &Dialect, warnings: &mut Vec<Warning>) -> Option<Item> {
     let Node::ListItem {
         ordered: flat_ordered,
         number,
@@ -158,9 +158,9 @@ fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option
     // The DocLang-only form has the clean text and the runs where the flat
     // text carries a marker prefix or formatting Markdown cannot.
     let (ordered, mut runs) = match dclx {
-        Some(d) if !d.runs.is_empty() => (d.ordered, inline::from_group(&d.text, &d.runs)),
-        Some(d) => (d.ordered, formulas.markdown(&d.text)),
-        None => (*flat_ordered, formulas.markdown(text)),
+        Some(d) if !d.runs.is_empty() => (d.ordered, dialect.group(&d.text, &d.runs)),
+        Some(d) => (d.ordered, dialect.item(&d.text)),
+        None => (*flat_ordered, dialect.item(text)),
     };
     // The item's own target applies when its text carries no link of its
     // own; the HTML reader sets both, and the text's markup wins.

@@ -20,7 +20,7 @@ use std::mem;
 use docling_core::tree::{ItemTree, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
-use crate::inline::{self, Formulas, Run};
+use crate::inline::{self, Dialect, Run};
 use crate::list::{Item, items};
 use crate::margin::Margin;
 use crate::media::{self, PLACEHOLDER_SIZE_IN};
@@ -88,7 +88,7 @@ pub struct Cell {
 impl Deck {
     pub fn of(doc: &DoclingDocument) -> Self {
         let mut walk = Walk {
-            formulas: Formulas::of(doc),
+            dialect: Dialect::of(doc),
             ..Walk::default()
         };
         match hidden_slides(doc) {
@@ -108,7 +108,7 @@ struct Walk {
     frames: Vec<Frame>,
     /// The text since the last frame.
     text: Vec<Block>,
-    formulas: Formulas,
+    dialect: Dialect,
 }
 
 /// The nodes of one slide: the heading that is its title, and the others.
@@ -247,7 +247,7 @@ impl Walk {
         }
         self.close_text();
         self.deck.slides.push(Slide {
-            title: nodes.title.map(|title| self.formulas.markdown(title)),
+            title: nodes.title.map(|title| self.dialect.markdown(title)),
             frames: mem::take(&mut self.frames),
         });
     }
@@ -321,7 +321,7 @@ impl Walk {
     /// where docling's Markdown puts them.
     fn footnotes(&mut self, footnotes: &[String]) {
         for note in footnotes {
-            self.paragraph(self.formulas.markdown(note));
+            self.paragraph(self.dialect.markdown(note));
         }
         self.close_text();
     }
@@ -440,7 +440,7 @@ impl Walk {
             return;
         }
         let nodes = nodes.iter().copied();
-        let items = items(nodes, &self.formulas, &mut self.deck.warnings);
+        let items = items(nodes, &self.dialect, &mut self.deck.warnings);
         if !items.is_empty() {
             self.text.push(Block::List(items));
         }
@@ -451,7 +451,7 @@ impl Walk {
     fn text_node(&mut self, node: &Node) {
         match node {
             Node::Heading { level, text } => {
-                let runs = self.formulas.markdown(text);
+                let runs = self.dialect.markdown(text);
                 if !inline::is_blank(&runs) {
                     let level = *level;
                     self.text.push(Block::Heading { level, runs });
@@ -459,13 +459,13 @@ impl Walk {
             }
             Node::Paragraph { text } | Node::ListText { text, .. } => self.markdown(text),
             Node::InlineGroup { runs, md_text, .. } => {
-                self.paragraph(inline::from_group(md_text, runs))
+                self.paragraph(self.dialect.group(md_text, runs))
             }
             Node::ScriptText { runs, .. } => self.paragraph(inline::from_script_runs(runs)),
             Node::CheckboxItem { checked, text } => {
                 let mark = if *checked { "[x] " } else { "[ ] " };
                 let mut runs = vec![inline::plain(mark)];
-                runs.extend(self.formulas.markdown(text));
+                runs.extend(self.dialect.markdown(text));
                 self.paragraph(runs);
             }
             Node::Code { text, pretty, .. } => {
@@ -492,7 +492,7 @@ impl Walk {
     }
 
     fn markdown(&mut self, text: &str) {
-        self.paragraph(self.formulas.markdown(text));
+        self.paragraph(self.dialect.markdown(text));
     }
 
     fn paragraph(&mut self, runs: Vec<Run>) {

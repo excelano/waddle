@@ -229,7 +229,9 @@ link targets are copied onto them aligned character by character with
 whitespace set aside, and only for a paragraph whose runs carry no edge
 whitespace at all is the Markdown's space, or its line breaks, put between two
 runs where it has any. A formula, and code the Markdown has as written, are the
-same characters on both sides and are not read as Markdown first. A list item, a heading
+same characters on both sides and are not read as Markdown first. The PPTX
+reader keeps its runs' spaces without setting the tree's `inline_whitespace`, so
+docling joins them with a space more, which comes off again. A list item, a heading
 and a table cell have no runs, only `$...$` in their Markdown, so there the item tree says
 which of them are formulas and which are prices. A space
 between two runs is linked only when both sides are. Brackets inside a link's anchor balance, as CommonMark has them, because

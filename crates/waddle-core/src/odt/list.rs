@@ -120,7 +120,7 @@ pub(crate) fn steps(items: &[Item]) -> Vec<Step<'_>> {
 impl Writer {
     /// A run of consecutive list items.
     pub(super) fn list(&mut self, nodes: &[&Node]) {
-        let items = items(nodes.iter().copied(), &self.formulas, &mut self.warnings);
+        let items = items(nodes.iter().copied(), &self.dialect, &mut self.warnings);
         for step in steps(&items) {
             match step {
                 Step::OpenList(style) => {

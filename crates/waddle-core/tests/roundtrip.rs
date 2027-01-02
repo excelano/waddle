@@ -2458,6 +2458,33 @@ fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
     }
 }
 
+/// docling puts a space of its own between every two runs it reads from a
+/// PPTX, and the package has only the document's.
+#[test]
+fn text_from_a_pptx_keeps_its_own_spaces() {
+    let line = "Adapted to [dredging](https://x.org/)-type jobs, **bold**, and *it*alic end.";
+    let plain = "Adapted to dredging-type jobs, bold, and italic end.";
+    let mut doc = DoclingDocument::new("t");
+    doc.add_paragraph(line);
+    doc.push(list_item(false, 0, true, 0, line));
+    let (deck, _) = trip(Target::Pptx, &doc);
+    let (again, _) = trip(Target::Pptx, &deck);
+    for deck in [deck, again] {
+        for target in [Target::Docx, Target::Odt, Target::Odp] {
+            let (back, _) = trip(target, &deck);
+            let markdown = back.export_to_markdown();
+            assert_eq!(markdown.matches(line).count(), 2, "{target:?}: {markdown}");
+        }
+        let slide = package_part(&pptx::write(&deck).unwrap().bytes, "ppt/slides/slide1.xml");
+        let text: String = slide
+            .split("<a:t>")
+            .skip(1)
+            .map(|rest| rest.split("</a:t>").next().unwrap())
+            .collect();
+        assert_eq!(text, plain.repeat(2));
+    }
+}
+
 /// docling puts a slide's `PageInfo` after a formatted paragraph at its top,
 /// because that paragraph has no place on the slide.
 #[test]

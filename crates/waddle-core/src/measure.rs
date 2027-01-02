@@ -6,7 +6,7 @@
 
 use docling_core::{Node, Table};
 
-use crate::inline::{Formulas, Run, from_group, from_script_runs};
+use crate::inline::{Dialect, Run, from_script_runs};
 use crate::media;
 
 /// How much wider bold text is.
@@ -58,16 +58,16 @@ impl Need {
         Need::of(&text, Font::Serif).scaled(if bold { BOLD } else { 1.0 })
     }
 
-    fn of_nodes(nodes: &[Node], formulas: &Formulas) -> Need {
+    fn of_nodes(nodes: &[Node], dialect: &Dialect) -> Need {
         nodes
             .iter()
-            .map(|node| Need::of_node(node, formulas))
+            .map(|node| Need::of_node(node, dialect))
             .fold(Need::default(), Need::or)
     }
 
     /// A node that is not written needs nothing.
-    fn of_node(node: &Node, formulas: &Formulas) -> Need {
-        let markdown = |text: &str| Need::of_runs(&formulas.markdown(text));
+    fn of_node(node: &Node, dialect: &Dialect) -> Need {
+        let markdown = |text: &str| Need::of_runs(&dialect.markdown(text));
         match node {
             Node::Paragraph { text }
             | Node::ListText { text, .. }
@@ -77,13 +77,13 @@ impl Need {
             Node::ListItem { text, level, .. } => {
                 markdown(text).wider(LIST_INDENT * f64::from(*level + 1))
             }
-            Node::InlineGroup { runs, md_text, .. } => Need::of_runs(&from_group(md_text, runs)),
+            Node::InlineGroup { runs, md_text, .. } => Need::of_runs(&dialect.group(md_text, runs)),
             Node::ScriptText { runs, .. } => Need::of_runs(&from_script_runs(runs)),
             Node::Code { text, .. } | Node::TextDump(text) => Need::of(text, Font::Serif),
             Node::Formula { latex, .. } => Need::of(latex, Font::Serif),
-            Node::LabeledText { .. } => Need::of_node(&node.labeled_as_paragraph(), formulas),
-            Node::Table(table) => Need::of_table(table, formulas),
-            Node::Chart { table, .. } if !table.rows.is_empty() => Need::of_table(table, formulas),
+            Node::LabeledText { .. } => Need::of_node(&node.labeled_as_paragraph(), dialect),
+            Node::Table(table) => Need::of_table(table, dialect),
+            Node::Chart { table, .. } if !table.rows.is_empty() => Need::of_table(table, dialect),
             Node::Picture { image, .. } => {
                 let (width, _) = media::fit(image.as_ref(), media::TEXT_WIDTH_IN);
                 let text = width / TEXT_EM_IN;
@@ -102,18 +102,18 @@ impl Need {
                 children,
                 ..
             }
-            | Node::TrackItem { children, .. } => Need::of_nodes(children, formulas),
+            | Node::TrackItem { children, .. } => Need::of_nodes(children, dialect),
             Node::Located { inner, .. }
             | Node::Prov { inner, .. }
             | Node::Commented { inner, .. }
             | Node::Track { inner, .. }
-            | Node::DoclangOnly(inner) => Need::of_node(inner, formulas),
+            | Node::DoclangOnly(inner) => Need::of_node(inner, dialect),
             _ => Need::default(),
         }
     }
 
-    fn of_table(table: &Table, formulas: &Formulas) -> Need {
-        column_needs(table, formulas)
+    fn of_table(table: &Table, dialect: &Dialect) -> Need {
+        column_needs(table, dialect)
             .into_iter()
             .fold(Need::default(), Need::beside)
     }
@@ -152,7 +152,7 @@ impl Need {
 
 /// What each column of a table needs. A cell over several columns needs its
 /// share of each.
-pub fn column_needs(table: &Table, formulas: &Formulas) -> Vec<Need> {
+pub fn column_needs(table: &Table, dialect: &Dialect) -> Vec<Need> {
     let count = table.rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut needs = vec![Need::default(); count];
     for cell in table.derive_cells() {
@@ -162,8 +162,8 @@ pub fn column_needs(table: &Table, formulas: &Formulas) -> Vec<Need> {
             .and_then(|rows| rows.get(cell.start_row)?.get(cell.start_col))
             .filter(|blocks| !blocks.is_empty());
         let need = match blocks {
-            Some(blocks) => Need::of_nodes(blocks, formulas),
-            None => Need::of_runs(&formulas.markdown(&cell.text)),
+            Some(blocks) => Need::of_nodes(blocks, dialect),
+            None => Need::of_runs(&dialect.markdown(&cell.text)),
         };
         let bold = if cell.column_header { BOLD } else { 1.0 };
         let need = need.scaled(bold / cell.col_span as f64);
@@ -293,7 +293,7 @@ mod tests {
             cell_blocks: Some(vec![vec![Vec::new(), vec![Node::Table(inner)]]]),
             ..Table::default()
         };
-        let needs = column_needs(&outer, &Formulas::default());
+        let needs = column_needs(&outer, &Dialect::default());
         assert!(needs[1].word > needs[0].word + Need::of("Beta", Font::Serif).word);
     }
 }
