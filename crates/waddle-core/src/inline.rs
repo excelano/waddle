@@ -78,6 +78,19 @@ pub fn heading_identifier(runs: &[Run], taken: &mut HashSet<String>) -> String {
     id
 }
 
+/// Adds a heading's identifier to the bookmarks waiting for it, unless one of
+/// them is that identifier already, as in a document a reader gave it to.
+pub fn add_heading_bookmark(runs: &[Run], taken: &mut HashSet<String>, waiting: &mut Vec<String>) {
+    for id in waiting.iter() {
+        taken.remove(id);
+    }
+    let id = heading_identifier(runs, taken);
+    if !waiting.contains(&id) {
+        waiting.push(id);
+    }
+    taken.extend(waiting.iter().cloned());
+}
+
 /// Whether the runs hold no visible text.
 pub fn is_blank(runs: &[Run]) -> bool {
     runs.iter().all(|r| r.text.trim().is_empty())

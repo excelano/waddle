@@ -387,10 +387,7 @@ impl Writer {
                 self.warn(node, Reason::Layer(ContentLayer::Furniture.value()))
             }
             Node::PageBreak => self.body.push_str("<text:p text:style-name=\"Pbreak\"/>\n"),
-            Node::Anchor { id } => {
-                self.bookmark_names.insert(id.clone());
-                self.bookmarks.push(id.clone());
-            }
+            Node::Anchor { id } => self.bookmark(id),
             // Page geometry has no content to carry and is not worth a warning,
             // and the text inside a picture is JSON-only in every other
             // serializer.
@@ -409,8 +406,7 @@ impl Writer {
         if is_blank(runs) {
             return;
         }
-        let id = inline::heading_identifier(runs, &mut self.bookmark_names);
-        self.bookmarks.push(id);
+        inline::add_heading_bookmark(runs, &mut self.bookmark_names, &mut self.bookmarks);
         if level <= 1 {
             self.paragraph("Title", runs);
             return;
@@ -515,6 +511,9 @@ impl Writer {
                 self.body.push_str(&format!("<table:table-cell{attrs}>"));
                 let spanned = widths.iter().skip(c).take(cell.col_span);
                 self.cell_width = Some(spanned.sum::<f64>() - CELL_SIDES_IN);
+                for (_, _, id) in table.cell_anchors.iter().filter(|a| (a.0, a.1) == (r, c)) {
+                    self.bookmark(id);
+                }
                 match blocks {
                     Some(blocks) => self.nodes(blocks),
                     None => {
@@ -590,6 +589,12 @@ impl Writer {
             xml::attr(media_type),
             media::svg_title(alt)
         ));
+    }
+
+    /// A bookmark for the next paragraph with text.
+    fn bookmark(&mut self, id: &str) {
+        self.bookmark_names.insert(id.to_string());
+        self.bookmarks.push(id.to_string());
     }
 
     /// The runs of one paragraph, after the bookmarks waiting for it.
@@ -788,6 +793,7 @@ mod tests {
     fn a_table_has_a_header_band_spans_and_covered_cells() {
         let mut doc = DoclingDocument::new("t");
         doc.push(Node::Table(Table {
+            cell_anchors: Vec::new(),
             rows: vec![
                 vec!["A".into(), "B".into(), "C".into()],
                 vec!["wide".into(), "wide".into(), "c".into()],

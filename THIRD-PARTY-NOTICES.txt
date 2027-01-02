@@ -1350,7 +1350,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: cfg-if 1.0.5
+Used by: cfg-if 1.0.5, stacker 0.1.25
 ================================================================================
 
 Copyright (c) 2014 Alex Crichton
@@ -3126,6 +3126,29 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 MIT License
+Used by: psm 0.1.32
+================================================================================
+
+Copyright © 2018, Simonas Kazlauskas
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+MIT License
 Used by: fax 0.2.7
 ================================================================================
 
@@ -3196,7 +3219,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: cfb 0.16.0
+Used by: cfb 0.17.0
 ================================================================================
 
 MIT License
@@ -3463,7 +3486,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: chrono 0.4.46, djvu-bitmap 0.45.0, djvu-bzz 0.45.0, djvu-iff 0.45.0, djvu-iw44 0.45.0, djvu-jb2 0.45.0, djvu-pixmap 0.45.0, djvu-zp 0.45.0, docling-core 2.127.1, docling 2.127.1, krilla 0.8.2, libm 0.2.16, odox-core 0.21.0, odox-fonts 0.21.0, odox-pdf 0.21.0, windows-link 0.101.0, windows-link 0.2.1, windows-sys 0.101.0
+Used by: chrono 0.4.46, djvu-bitmap 0.45.0, djvu-bzz 0.45.0, djvu-iff 0.45.0, djvu-iw44 0.45.0, djvu-jb2 0.45.0, djvu-pixmap 0.45.0, djvu-zp 0.45.0, docling-core 2.132.1, docling 2.132.1, krilla 0.8.2, libm 0.2.16, odox-core 0.21.0, odox-fonts 0.21.0, odox-pdf 0.21.0, windows-link 0.101.0, windows-link 0.2.1, windows-sys 0.101.0, windows-sys 0.61.2
 ================================================================================
 
 MIT License
@@ -4128,7 +4151,7 @@ SOFTWARE.
 
 ================================================================================
 MIT License
-Used by: calamine 0.39.0, quick-xml 0.42.0
+Used by: calamine 0.41.0, quick-xml 0.42.0
 ================================================================================
 
 The MIT License (MIT)

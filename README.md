@@ -1,6 +1,6 @@
 # waddle: DoclingDocument to office documents
 
-waddle writes an office document from a docling `DoclingDocument`. DocLang, a DocLang archive or docling JSON goes in; an OpenDocument or Office Open XML package comes out (ODT, DOCX, ODS, ODP, XLSX or PPTX), or a PDF, offline, in pure Rust, with nothing overwritten. [docling.rs](https://github.com/docling-project/docling.rs) reads Word, PowerPoint, Excel, PDF, HTML and many other formats into that model and writes Markdown, JSON, DocLang and LaTeX from it. It writes no office format. waddle is the missing direction.
+waddle writes an office document from a docling `DoclingDocument`. DocLang, a DocLang archive or docling JSON goes in; an OpenDocument or Office Open XML package comes out (ODT, DOCX, ODS, ODP, XLSX or PPTX), or a PDF, offline, with nothing overwritten. [docling.rs](https://github.com/docling-project/docling.rs) reads Word, PowerPoint, Excel, PDF, HTML and many other formats into that model and writes Markdown, JSON, DocLang and LaTeX from it. It writes no office format. waddle is the missing direction.
 
 ```text
 $ waddle report.dclg --to odt
@@ -33,6 +33,8 @@ The construct chosen for each node is the one docling.rs's own reader for that f
 Every install line ends with `waddle --install-skill`. That installs the [Claude Code skill](#use-it-from-claude-code) beside the binary. Drop it if you do not use Claude Code; the tool itself does not need it.
 
     cargo install waddle && waddle --install-skill
+
+Building it takes a C compiler, for a small piece of assembly in one of docling's dependencies.
 
 On Windows, `winget install Excelano.waddle`.
 

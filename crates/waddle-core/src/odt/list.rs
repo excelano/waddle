@@ -131,6 +131,9 @@ impl Writer {
                 Step::Item(item) => {
                     self.body
                         .push_str("<text:list-item><text:p text:style-name=\"List_20_Paragraph\">");
+                    for id in &item.anchors {
+                        self.bookmark(id);
+                    }
                     self.runs(&item.runs);
                     self.body.push_str("</text:p>\n");
                 }
@@ -156,6 +159,7 @@ mod tests {
 
     fn item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {
         Node::ListItem {
+            anchors: Vec::new(),
             ordered,
             number,
             first_in_list: first,

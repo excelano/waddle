@@ -21,6 +21,10 @@ const WORKERS: usize = 4;
 /// order than they are written in.
 const REORDERED_IN_A_PDF: &[&str] = &["ماز\u{650}رونی", "کٲش\u{64f}ر", "မြနမာဘာသာ"];
 
+/// A word with a character few fonts have, `U+20BB7`, which a page shows only
+/// where one is installed.
+const RARE_CHARACTER: &str = "𠮷野家";
+
 /// The crate's own data directory, and the repository-root mirror beside it.
 /// docling.rs 1.50 moved most sources out of the crate into a mirror at the
 /// repository root, leaving a `mirror.txt` manifest in their place, so a
@@ -185,10 +189,9 @@ pub fn unseen_words(target: Target, package: &Path, pdf: &Path) -> Vec<String> {
     let shown = words(&pdf_text(pdf, "-raw"));
     let text = spaced_words(&text_of(target, package).replace('-', " "));
     let mut counts: HashMap<&str, usize> = HashMap::new();
-    for word in text
-        .split(' ')
-        .filter(|w| w.chars().count() > 2 && !REORDERED_IN_A_PDF.contains(w))
-    {
+    for word in text.split(' ').filter(|w| {
+        w.chars().count() > 2 && !REORDERED_IN_A_PDF.contains(w) && *w != RARE_CHARACTER
+    }) {
         *counts.entry(word).or_default() += 1;
     }
     let mut unseen: Vec<String> = counts

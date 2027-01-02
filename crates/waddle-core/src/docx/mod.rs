@@ -522,10 +522,7 @@ impl Writer {
             Node::PageBreak => self
                 .body
                 .push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>\n"),
-            Node::Anchor { id } => {
-                self.bookmark_names.insert(id.clone());
-                self.bookmarks.push(id.clone());
-            }
+            Node::Anchor { id } => self.bookmark(id),
             // Page geometry has no content to carry and is not worth a warning,
             // and the text inside a picture is JSON-only in every other
             // serializer.
@@ -544,8 +541,7 @@ impl Writer {
         if is_blank(runs) {
             return;
         }
-        let id = inline::heading_identifier(runs, &mut self.bookmark_names);
-        self.bookmarks.push(id);
+        inline::add_heading_bookmark(runs, &mut self.bookmark_names, &mut self.bookmarks);
         if level <= 1 {
             self.paragraph(Some("Title"), runs, false);
             return;
@@ -689,6 +685,9 @@ impl Writer {
                     .and_then(|b| b.get(r))
                     .and_then(|row| row.get(c))
                     .filter(|blocks| !blocks.is_empty());
+                for (_, _, id) in table.cell_anchors.iter().filter(|a| (a.0, a.1) == (r, c)) {
+                    self.bookmark(id);
+                }
                 match blocks {
                     Some(blocks) => self.nodes(blocks),
                     None => {
@@ -785,6 +784,12 @@ impl Writer {
         });
         self.rels.push(Rel::Image(part));
         (rel_id(self.rels.len() - 1), index, extension)
+    }
+
+    /// A bookmark for the next paragraph with text.
+    fn bookmark(&mut self, id: &str) {
+        self.bookmark_names.insert(id.to_string());
+        self.bookmarks.push(id.to_string());
     }
 
     /// The runs of one paragraph, after the bookmarks waiting for it.
@@ -1097,6 +1102,7 @@ mod tests {
     fn tables_span_with_grid_span_and_vmerge() {
         let mut doc = DoclingDocument::new("t");
         doc.push(Node::Table(Table {
+            cell_anchors: Vec::new(),
             rows: vec![
                 vec!["A".into(), "B".into(), "C".into()],
                 vec!["wide".into(), "wide".into(), "tall".into()],

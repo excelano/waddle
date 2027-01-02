@@ -76,11 +76,12 @@ fn read_back(target: Target, name: &str, bytes: Vec<u8>) -> Result<DoclingDocume
         .map_err(|e| format!("reader refused the package: {e}"))
 }
 
-/// A piece of body text, and whether a heading holds it: the DOCX reader
-/// returns a heading as plain text.
+/// A piece of body text, and whether a heading or a table cell holds it: the
+/// DOCX reader returns a heading as plain text, and the PPTX reader a cell.
 struct Piece {
     text: String,
     heading: bool,
+    cell: bool,
 }
 
 impl From<String> for Piece {
@@ -88,6 +89,7 @@ impl From<String> for Piece {
         Piece {
             text,
             heading: false,
+            cell: false,
         }
     }
 }
@@ -103,6 +105,7 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
                 out.push(Piece {
                     text: text.clone(),
                     heading: true,
+                    cell: false,
                 })
             }
             Node::Paragraph { text }
@@ -115,19 +118,22 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
                 text,
                 dclx,
                 layer: None,
+                anchors: on_item,
                 ..
-            } => out.push(
-                dclx.as_ref()
-                    .map_or(text.clone(), |d| d.text.clone())
-                    .into(),
-            ),
+            } => {
+                anchors.extend(on_item.iter().cloned());
+                let text = dclx.as_ref().map_or(text, |d| &d.text);
+                out.push(text.clone().into());
+            }
             Node::Code { text, .. } => out.push(text.clone().into()),
             // A cell's blocks in place of its flat text, in the order a
             // reader that nests rather than flattens would give them. A
             // merged cell's blocks live on its anchor, the position it starts
             // at, and every position it covers reads them there.
             Node::Table(table) | Node::Chart { table, .. } => {
+                anchors.extend(table.cell_anchors.iter().map(|(_, _, id)| id.clone()));
                 let span_anchors = table.span_anchors();
+                let first = out.len();
                 for (r, row) in table.rows.iter().enumerate() {
                     for (c, text) in row.iter().enumerate() {
                         let (ar, ac) = span_anchors[r][c];
@@ -142,6 +148,9 @@ fn body_text(nodes: &[Node], out: &mut Vec<Piece>, anchors: &mut HashSet<String>
                             None => out.push(text.clone().into()),
                         }
                     }
+                }
+                for piece in &mut out[first..] {
+                    piece.cell = true;
                 }
                 if let Some(caption) = &table.caption {
                     out.push(caption.clone().into());
@@ -242,17 +251,16 @@ fn orphan_texts_in_docx(target: Target, name: &str) -> bool {
 /// returns a heading as plain text, so every link in one comes back as its
 /// text alone, and it resolves a link to a bare fragment only through a
 /// bookmark, which the writer writes for each of the document's anchors, so
-/// an internal link to anything else comes back as its text. It writes
-/// each `&` of a link destination as `&amp;amp;`, escaping it twice where the
-/// ODF reader writes it as it is. DESIGN.md §6.
+/// an internal link to anything else comes back as its text. The PPTX reader
+/// returns a link in a cell or to a bare fragment as its text. DESIGN.md §6.
 fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String>) -> String {
     let text = piece.text.replace("<!-- image -->", "");
-    match target {
-        Target::Docx => {}
-        Target::Pptx => return without_destinations(&text),
+    let plain = match target {
+        Target::Docx => piece.heading,
+        Target::Pptx => piece.cell,
         _ => return text,
-    }
-    let opener = if piece.heading { "](" } else { "](#" };
+    };
+    let opener = if plain { "](" } else { "](#" };
     let mut out = String::new();
     let mut rest = text.as_str();
     while let Some(at) = rest.find(opener) {
@@ -261,7 +269,8 @@ fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String
             return out;
         };
         let destination = &rest[at + 2..at + 2 + end];
-        let bookmarked = !piece.heading
+        let bookmarked = target == Target::Docx
+            && !plain
             && destination
                 .strip_prefix('#')
                 .is_some_and(|id| anchors.contains(id));
@@ -273,52 +282,7 @@ fn as_the_reader_returns(target: Target, piece: &Piece, anchors: &HashSet<String
         rest = &rest[at + 2 + end + 1..];
     }
     out.push_str(rest);
-    escaped_twice_in_destinations(&out)
-}
-
-/// `text` with no link destination in it: the PPTX reader returns the text of
-/// a link alone. DESIGN.md §6.
-fn without_destinations(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("](") {
-        out.push_str(&rest[..=at]);
-        rest = &rest[at + 2..];
-        let Some(end) = destination_end(rest) else {
-            break;
-        };
-        rest = &rest[end + 1..];
-    }
-    out.push_str(rest);
     out
-}
-
-/// `text` with every `&` inside a link destination written `&amp;amp;`. The
-/// writer decodes an entity there once, so an `&amp;` counts as one `&`.
-fn escaped_twice_in_destinations(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("](") {
-        out.push_str(&rest[..at + 2]);
-        rest = &rest[at + 2..];
-        let Some(end) = destination_end(rest) else {
-            break;
-        };
-        let written = rest[..end].replace("&amp;", "&");
-        out.push_str(&written.replace('&', "&amp;amp;"));
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The corpus documents whose DOCX second trip is not a fixed point because
-/// a link destination has an `&` in it: the reader escapes it twice, so each
-/// trip adds an `amp;`. DESIGN.md §6.
-const AMPERSAND_LINKS_IN_DOCX: &[&str] = &["docx_ampersand_targets.docx", "wiki_duck.html"];
-
-fn ampersand_links_in_docx(target: Target, name: &str) -> bool {
-    target == Target::Docx && AMPERSAND_LINKS_IN_DOCX.contains(&name)
 }
 
 /// The corpus documents whose DOCX second trip raises a list item: the DOCX
@@ -328,16 +292,6 @@ const NESTED_ITEM_ALONE_IN_DOCX: &[&str] = &["lists_and_forms.fodt"];
 
 fn nested_item_alone_in_docx(target: Target, name: &str) -> bool {
     target == Target::Docx && NESTED_ITEM_ALONE_IN_DOCX.contains(&name)
-}
-
-/// The corpus documents whose comments change place on an ODT trip: the ODF
-/// reader records none on a paragraph with more than one format, so the next
-/// trip writes it after the content, and records one on a paragraph whose only
-/// other format was a formula, which returns as text. DESIGN.md §6.
-const COMMENTS_ON_FORMATS_IN_ODT: &[&str] = &["pandoc_comment_ranges.docx"];
-
-fn comments_on_formats_in_odt(target: Target, name: &str) -> bool {
-    target == Target::Odt && COMMENTS_ON_FORMATS_IN_ODT.contains(&name)
 }
 
 /// The corpus documents with alt text on a picture, which the ODF reader also
@@ -366,6 +320,25 @@ fn alt_text_in_odt(target: Target, name: &str) -> bool {
 fn svg_comes_back(target: Target) -> bool {
     target != Target::Docx || cfg!(feature = "svg-fallback")
 }
+
+/// The corpus documents with a link to an anchor on a heading, which the DOCX
+/// reader returns as a link to the heading's own identifier. DESIGN.md §6.
+const LINKS_RENAMED_IN_DOCX: &[&str] = &["link_places.html"];
+
+/// The corpus documents that differ after a second trip for a reason of their
+/// own. DESIGN.md §6.
+///
+/// - `link_places.html`: the DOCX reader resolves a link to a code block and
+///   returns no anchor for the block.
+/// - `poi_word6_sections2.doc`: the PPTX reader returns a tab between two
+///   formats in its Markdown and not in its runs.
+/// - `unclosed_inline_table.html`: the ODP reader returns no header band, so
+///   the next trip writes the first row as a header, in bold.
+const SECOND_TRIP: &[(Target, &str)] = &[
+    (Target::Docx, "link_places.html"),
+    (Target::Pptx, "poi_word6_sections2.doc"),
+    (Target::Odp, "unclosed_inline_table.html"),
+];
 
 /// The corpus documents with an entity shown as text in a cell, which the PPTX
 /// reader returns without escaping it, so the next trip writes the character.
@@ -674,13 +647,11 @@ fn beside(target: Target, doc: &DoclingDocument) -> Beside {
                 .comments
                 .extend(item.children.iter().map(|&c| text(c)));
         }
-        // The DOCX reader records no comment on a list item, and one on a
-        // table or on nothing is written in a paragraph of its own.
+        // A comment on a table or on nothing is written in a paragraph of
+        // its own.
         let unplaced = match &item.kind {
             TreeKind::Table { .. } => true,
-            TreeKind::Text { label, .. } => {
-                label == "list_item" && target == Target::Docx || item_words(&tree, id).is_empty()
-            }
+            TreeKind::Text { .. } => item_words(&tree, id).is_empty(),
             _ => false,
         };
         if unplaced {
@@ -689,9 +660,8 @@ fn beside(target: Target, doc: &DoclingDocument) -> Beside {
         // A comment is on a paragraph, whichever of its runs docling names.
         let paragraph = item.parent.filter(|&p| inline(p)).unwrap_or(id);
         for &comment in &item.comments {
-            // The ODF reader records a comment where it starts, and there only
-            // on a paragraph of one format.
-            if target == Target::Odt && (!started.insert(comment) || inline(paragraph)) {
+            // The ODF reader records a comment where it starts.
+            if target == Target::Odt && !started.insert(comment) {
                 continue;
             }
             let of = std::iter::once(comment).chain(tree.items[comment].children.iter().copied());
@@ -744,7 +714,8 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         })
         .collect();
     let mut problems = Vec::new();
-    if !missing.is_empty() && keeps_prose(target) {
+    let renamed = target == Target::Docx && LINKS_RENAMED_IN_DOCX.contains(&name.as_str());
+    if !missing.is_empty() && keeps_prose(target) && !renamed {
         problems.push(format!(
             "{} of {} text pieces missing after the trip, first: {:?}",
             missing.len(),
@@ -781,11 +752,7 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
         ));
     }
     if keeps_margins(target) {
-        let (mut beside, mut beside_back) = (beside(target, &doc), beside(target, &back));
-        if comments_on_formats_in_odt(target, &name) {
-            beside.anchored.clear();
-            beside_back.anchored.clear();
-        }
+        let (beside, beside_back) = (beside(target, &doc), beside(target, &back));
         if beside != beside_back {
             problems.push(format!("beside the body {beside:?} became {beside_back:?}"));
         }
@@ -810,11 +777,10 @@ fn check(target: Target, path: &std::path::Path) -> Result<(), String> {
     if !same
         && !sparse_in_a_sheet(target, &name)
         && !orphan_texts_in_docx(target, &name)
-        && !ampersand_links_in_docx(target, &name)
         && !nested_item_alone_in_docx(target, &name)
-        && !comments_on_formats_in_odt(target, &name)
         && !alt_text_in_odt(target, &name)
         && !entity_in_a_cell_in_pptx(target, &name)
+        && !SECOND_TRIP.contains(&(target, name.as_str()))
     {
         let first = again
             .nodes()

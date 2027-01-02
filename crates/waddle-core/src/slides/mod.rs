@@ -2,7 +2,7 @@
 //! the frames a slide has.
 //!
 //! **The slide rule**, which `DESIGN.md` §5 states: in a deck that docling
-//! read, each slide starts with a `PageInfo` and is a slide again. Everywhere
+//! read, each slide is a slide again. Everywhere
 //! else a level 1 heading starts a slide and becomes its title, a `PageBreak`
 //! starts a slide with no title, and a document with neither is one slide.
 //!
@@ -14,10 +14,10 @@
 pub mod layout;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::mem;
 
-use docling_core::tree::TreeKind;
+use docling_core::tree::{ItemTree, TreeKind};
 use docling_core::{ContentLayer, DoclingDocument, Node, PictureImage, Table};
 
 use crate::inline::{self, Formulas, Run};
@@ -92,8 +92,8 @@ impl Deck {
             ..Walk::default()
         };
         match hidden_slides(doc) {
-            Some(hidden) => walk.deck(doc.nodes(), &hidden),
-            None => walk.document(doc.nodes()),
+            Some(hidden) => walk.deck(doc, &hidden),
+            None => walk.document(&doc.nodes().iter().collect::<Vec<_>>()),
         }
         let mut deck = walk.deck;
         deck.warnings.extend(Margin::unlisted(doc));
@@ -119,34 +119,18 @@ struct Nodes<'a> {
 }
 
 impl Walk {
-    /// A deck: the nodes from one `PageInfo` to the next are a slide. The page
-    /// breaks are docling's own, one after each slide but the first.
-    fn deck(&mut self, nodes: &[Node], hidden: &HashSet<usize>) {
-        let mut slides: Vec<&[Node]> = nodes
-            .chunk_by(|_, next| !matches!(next, Node::PageInfo { .. }))
-            .collect();
-        // docling has the slides with nothing on them after all the others.
-        slides.sort_by_key(|nodes| match nodes[0] {
-            Node::PageInfo { page_no, .. } => page_no,
-            _ => 0,
-        });
-        for nodes in slides {
-            let Node::PageInfo {
-                page_no,
-                width,
-                height,
-            } = &nodes[0]
-            else {
-                self.document(nodes);
-                continue;
-            };
+    /// A deck, each node on the slide docling read it from. The page breaks
+    /// are docling's own, one after each slide but the first.
+    fn deck(&mut self, doc: &DoclingDocument, hidden: &HashSet<usize>) {
+        let (before, slides) = by_slide(doc);
+        self.document(&before);
+        for (number, (size, nodes)) in slides {
             let mut flat = Vec::new();
             self.flatten(nodes, &mut flat);
-            if hidden.contains(page_no) {
+            if hidden.contains(&number) {
                 continue;
             }
-            let size = (f64::from(*width), f64::from(*height));
-            self.deck.size = self.deck.size.or(Some(size).filter(is_slide_size));
+            self.deck.size = self.deck.size.or(size.filter(is_slide_size));
             let mut slide = Nodes::default();
             for node in flat.iter().map(Cow::as_ref) {
                 match node {
@@ -161,9 +145,9 @@ impl Walk {
         }
     }
 
-    fn document(&mut self, nodes: &[Node]) {
+    fn document(&mut self, nodes: &[&Node]) {
         let mut flat = Vec::new();
-        self.flatten(nodes, &mut flat);
+        self.flatten(nodes.iter().copied(), &mut flat);
         flat.truncate(content_end(&flat));
         for slide in split(&flat) {
             self.slide(&slide);
@@ -173,7 +157,11 @@ impl Walk {
     /// The transparent nodes resolved away, so the slide rule sees the
     /// document's own order. A dropped layer is reported here rather than
     /// reaching the split and becoming a slide boundary.
-    fn flatten<'a>(&mut self, nodes: &'a [Node], out: &mut Vec<Cow<'a, Node>>) {
+    fn flatten<'a>(
+        &mut self,
+        nodes: impl IntoIterator<Item = &'a Node>,
+        out: &mut Vec<Cow<'a, Node>>,
+    ) {
         for node in nodes {
             match node {
                 Node::Group {
@@ -202,7 +190,7 @@ impl Walk {
                 | Node::Prov { inner, .. }
                 | Node::Commented { inner, .. }
                 | Node::Track { inner, .. }
-                | Node::DoclangOnly(inner) => self.flatten(std::slice::from_ref(inner), out),
+                | Node::DoclangOnly(inner) => self.flatten(std::iter::once(&**inner), out),
                 Node::Furniture { layer, .. } => self.warn(node, Reason::Layer(layer.value())),
                 Node::FurnitureText { .. } => {
                     self.warn(node, Reason::Layer(ContentLayer::Furniture.value()))
@@ -514,6 +502,73 @@ impl Walk {
     }
 }
 
+/// The slides of a deck by number, each with its size and its nodes, after
+/// the nodes before the first slide. A `PageInfo` starts a slide, but docling
+/// puts it at the first node with a place on the slide, and a paragraph of
+/// several formats has none: the item tree says which slide that one is on.
+#[allow(clippy::type_complexity)]
+fn by_slide(doc: &DoclingDocument) -> (Vec<&Node>, BTreeMap<usize, (Option<Size>, Vec<&Node>)>) {
+    let is_inline = |node: &&Node| matches!(node, Node::InlineGroup { .. });
+    let mut inline = doc
+        .item_tree()
+        .map(|t| inline_slides(&t))
+        .unwrap_or_default();
+    if inline.len() != doc.nodes().iter().filter(is_inline).count() {
+        inline.clear();
+    }
+    let mut inline = inline.into_iter();
+    let mut before = Vec::new();
+    let mut slides: BTreeMap<usize, (Option<Size>, Vec<&Node>)> = BTreeMap::new();
+    let mut current = None;
+    for node in doc.nodes() {
+        if let Node::PageInfo {
+            page_no,
+            width,
+            height,
+        } = node
+        {
+            current = Some(*page_no);
+            let size = (f64::from(*width), f64::from(*height));
+            slides.entry(*page_no).or_default().0 = Some(size);
+            continue;
+        }
+        if is_inline(&node) {
+            current = inline.next().or(current);
+        }
+        match current {
+            Some(number) => slides.entry(number).or_default().1.push(node),
+            None => before.push(node),
+        }
+    }
+    (before, slides)
+}
+
+/// The slide of each paragraph of several formats, in the document's order.
+fn inline_slides(tree: &ItemTree) -> Vec<usize> {
+    let mut slides = Vec::new();
+    for (number, id) in chapters(tree) {
+        let children = tree.items[id].children.iter().map(|&c| &tree.items[c]);
+        let inline = children.filter(|item| {
+            item.layer.is_none()
+                && matches!(&item.kind, TreeKind::Group { label, .. } if label == "inline")
+        });
+        slides.extend(inline.map(|_| number));
+    }
+    slides
+}
+
+/// The slides of a deck in the item tree: the number of each, and its group.
+fn chapters(tree: &ItemTree) -> Vec<(usize, usize)> {
+    let chapter = |&id: &usize| match &tree.items[id].kind {
+        TreeKind::Group { label, name } if label == "chapter" => {
+            let index: usize = name.strip_prefix("slide-")?.parse().ok()?;
+            Some((index + 1, id))
+        }
+        _ => None,
+    };
+    tree.body.iter().filter_map(chapter).collect()
+}
+
 /// Whether docling read the document from a presentation.
 pub fn is_deck(doc: &DoclingDocument) -> bool {
     hidden_slides(doc).is_some()
@@ -527,18 +582,10 @@ fn hidden_slides(doc: &DoclingDocument) -> Option<HashSet<usize>> {
         return None;
     }
     let tree = doc.item_tree()?;
-    let slides: Vec<(usize, bool)> = tree
-        .body
+    let slides = chapters(&tree);
+    let hidden = slides
         .iter()
-        .filter_map(|&id| match &tree.items[id].kind {
-            TreeKind::Group { label, name } if label == "chapter" => {
-                let index: usize = name.strip_prefix("slide-")?.parse().ok()?;
-                Some((index + 1, tree.items[id].layer.is_some()))
-            }
-            _ => None,
-        })
-        .collect();
-    let hidden = slides.iter().filter(|(_, hidden)| *hidden);
+        .filter(|(_, id)| tree.items[*id].layer.is_some());
     (!slides.is_empty()).then(|| hidden.map(|(number, _)| *number).collect())
 }
 

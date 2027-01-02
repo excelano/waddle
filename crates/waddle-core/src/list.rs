@@ -39,6 +39,8 @@ pub struct Item {
     marker: Option<String>,
     pub first_in_list: bool,
     pub level: usize,
+    /// What links in the document lead to here.
+    pub anchors: Vec<String>,
     pub runs: Vec<Run>,
 }
 
@@ -141,6 +143,7 @@ fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option
         marker,
         split: _,
         location: _,
+        anchors,
     } = node
     else {
         return None;
@@ -188,6 +191,7 @@ fn item(node: &Node, formulas: &Formulas, warnings: &mut Vec<Warning>) -> Option
         marker,
         first_in_list: *first_in_list,
         level: *level as usize,
+        anchors: anchors.clone(),
         runs,
     })
 }

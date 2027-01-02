@@ -567,6 +567,50 @@ fn an_internal_link_comes_back_with_its_bookmark() {
     );
 }
 
+/// A target in a list item or a table cell is a bookmark in that item or cell.
+#[test]
+fn a_target_in_a_list_item_or_a_cell_is_a_bookmark_there() {
+    let mut doc = DoclingDocument::new("t");
+    doc.add_paragraph("See [the item](#item) and [the cell](#cell).");
+    doc.push(list_item(false, 0, true, 0, "An item"));
+    doc.push(Node::Table(docling_core::Table {
+        cell_anchors: Vec::new(),
+        rows: vec![vec!["Name".into(), "Oak".into()]],
+        location: None,
+        structure: None,
+        cell_blocks: None,
+        caption: None,
+        caption_parent: CaptionParent::Body,
+        caption_location: None,
+        cells: None,
+        footnotes: Vec::new(),
+        document_index: false,
+        footnotes_as_runs: false,
+        exact_cell_boxes: None,
+    }));
+    for node in doc.nodes_mut() {
+        match node {
+            Node::ListItem { anchors, .. } => anchors.push("item".into()),
+            Node::Table(table) => table.cell_anchors.push((0, 1, "cell".into())),
+            _ => {}
+        }
+    }
+    let docx = package_part(&docx::write(&doc).unwrap().bytes, "word/document.xml");
+    let odt = package_part(&odt::write(&doc).unwrap().bytes, "content.xml");
+    for (xml, mark, id, text) in [
+        (&docx, "w:bookmarkStart", "item", "An item"),
+        (&docx, "w:bookmarkStart", "cell", "Oak"),
+        (&odt, "text:bookmark ", "item", "An item"),
+        (&odt, "text:bookmark ", "cell", "Oak"),
+    ] {
+        let at = xml.find(&format!("name=\"{id}\"/>")).expect(id);
+        assert!(xml[..at].rfind('<') == xml[..at].rfind(&format!("<{mark}")));
+        let paragraph = xml[at..].split("</w:p>").next().unwrap();
+        let paragraph = paragraph.split("</text:p>").next().unwrap();
+        assert!(paragraph.contains(text), "{id}: {paragraph}");
+    }
+}
+
 #[test]
 fn a_link_to_a_headings_generated_identifier_comes_back() {
     let mut doc = DoclingDocument::new("t");
@@ -704,6 +748,7 @@ fn a_pictures_alt_text_comes_back_and_only_that() {
 
 fn list_item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {
     Node::ListItem {
+        anchors: Vec::new(),
         ordered,
         number,
         first_in_list: first,
@@ -771,6 +816,7 @@ fn lists_come_back_nested_numbered_and_started() {
 fn a_table_keeps_its_grid_spans_and_caption_text() {
     let mut doc = DoclingDocument::new("t");
     doc.push(Node::Table(docling_core::Table {
+        cell_anchors: Vec::new(),
         rows: vec![
             vec!["Name".into(), "Q1".into(), "Q2".into()],
             vec!["Total".into(), "both".into(), "both".into()],
@@ -807,12 +853,12 @@ fn a_table_keeps_its_grid_spans_and_caption_text() {
     }));
     let (back, out) = odt_trip(&doc);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let Node::InlineGroup { md_text, .. } = &back.nodes()[0] else {
+        panic!("{:?}", back.nodes()[0])
+    };
     assert_eq!(
-        back.nodes()[0],
-        Node::Paragraph {
-            text: "Table 1: quarters".into()
-        },
-        "the caption reads back as a paragraph before the table (DESIGN.md §6)"
+        md_text, "*Table 1: quarters*",
+        "the caption reads back as a paragraph before the table, in the italics of its style (DESIGN.md §6)"
     );
     let Node::Table(table) = &back.nodes()[1] else {
         panic!("{:?}", back.nodes()[1]);
@@ -859,7 +905,10 @@ fn pictures_with_and_without_bytes_come_back_as_pictures() {
         "picture: written as a placeholder"
     );
     let kinds: Vec<&str> = back.nodes().iter().map(waddle_core::node::kind).collect();
-    assert_eq!(kinds, vec!["paragraph", "picture", "picture", "paragraph"]);
+    assert_eq!(
+        kinds,
+        vec!["inline_group", "picture", "picture", "paragraph"]
+    );
     assert_fixed_point(&back);
 }
 
@@ -1157,6 +1206,7 @@ fn docx_lists_come_back_numbered_nested_and_started() {
 fn docx_tables_pictures_code_and_checkboxes() {
     let mut doc = DoclingDocument::new("t");
     doc.push(Node::Table(docling_core::Table {
+        cell_anchors: Vec::new(),
         rows: vec![
             vec!["Name".into(), "Q1".into(), "Q2".into()],
             vec!["Total".into(), "both".into(), "both".into()],
@@ -1218,7 +1268,6 @@ fn docx_tables_pictures_code_and_checkboxes() {
     assert_eq!(
         kinds,
         vec![
-            "paragraph",
             "table",
             "paragraph",
             "picture",
@@ -1226,17 +1275,18 @@ fn docx_tables_pictures_code_and_checkboxes() {
             "checkbox_item",
             "paragraph"
         ],
-        "caption, table, caption, picture, code, checkbox, text; the reader takes nothing from a page break"
+        "the table with its caption, caption, picture, code, checkbox, text; the reader takes nothing from a page break"
     );
-    let Node::Table(table) = &back.nodes()[1] else {
+    let Node::Table(table) = &back.nodes()[0] else {
         panic!()
     };
+    assert_eq!(table.caption, doc_table(&doc).caption);
     assert_eq!(table.rows, doc_table(&doc).rows);
     let structure = table.structure.as_ref().expect("spans give a structure");
     assert_eq!(structure.col_continuation[1], vec![false, false, true]);
     assert_eq!(structure.row_continuation[3], vec![true, false, false]);
     assert_eq!(
-        back.nodes()[4],
+        back.nodes()[3],
         Node::Code {
             // The reader guesses the language from the code.
             language: Some("Rust".into()),
@@ -1246,7 +1296,7 @@ fn docx_tables_pictures_code_and_checkboxes() {
         }
     );
     assert_eq!(
-        back.nodes()[5],
+        back.nodes()[4],
         Node::CheckboxItem {
             checked: true,
             text: "done".into()
@@ -1265,6 +1315,7 @@ fn ods_tables_come_back_as_tables_and_prose_is_reported() {
     doc.add_heading(2, "Dropped");
     doc.add_paragraph("also dropped");
     doc.push(Node::Table(docling_core::Table {
+        cell_anchors: Vec::new(),
         rows: vec![
             vec!["Quarter".into(), "Revenue".into()],
             vec!["Q1".into(), "100".into()],
@@ -1312,6 +1363,7 @@ fn ods_tables_come_back_as_tables_and_prose_is_reported() {
 fn ods_splits_a_table_on_a_blank_row() {
     let mut doc = DoclingDocument::new("t");
     doc.push(Node::Table(docling_core::Table {
+        cell_anchors: Vec::new(),
         rows: vec![
             vec!["a".into(), "b".into()],
             vec![String::new(), String::new()],
@@ -2110,6 +2162,7 @@ fn a_shortened_sheet_name_does_not_end_in_a_space() {
 
 fn item(ordered: bool, number: u64, first_in_list: bool, level: u8, text: &str) -> Node {
     Node::ListItem {
+        anchors: Vec::new(),
         ordered,
         number,
         first_in_list,
@@ -2126,6 +2179,7 @@ fn item(ordered: bool, number: u64, first_in_list: bool, level: u8, text: &str) 
 
 fn numbered(number: u64, first_in_list: bool, marker: Option<&str>, text: &str) -> Node {
     Node::ListItem {
+        anchors: Vec::new(),
         ordered: marker.is_none(),
         number,
         first_in_list,
@@ -2349,6 +2403,7 @@ fn an_inline_formula_keeps_the_spaces_around_it() {
 fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
     let mut doc = DoclingDocument::new("t");
     let mut table = docling_core::Table {
+        cell_anchors: Vec::new(),
         rows: vec![vec!["<!-- image -->\n\n Note".into(), "Meaning".into()]],
         location: None,
         structure: None,
@@ -2400,6 +2455,33 @@ fn a_cell_with_a_picture_and_text_keeps_its_text_on_a_slide() {
         let markdown = back.export_to_markdown();
         assert!(markdown.contains("Note"), "{target:?}: {markdown}");
         assert!(!markdown.contains("image"), "{target:?}: {markdown}");
+    }
+}
+
+/// docling puts a slide's `PageInfo` after a formatted paragraph at its top,
+/// because that paragraph has no place on the slide.
+#[test]
+fn a_slide_that_starts_with_formatted_text_keeps_it() {
+    let mut doc = DoclingDocument::new("t");
+    for word in ["one", "two", "three"] {
+        if word != "one" {
+            doc.push(Node::PageBreak);
+        }
+        doc.add_paragraph(format!("The **{word}** text"));
+        doc.add_paragraph(format!("Plain {word}"));
+    }
+    let (mut back, _) = trip(Target::Pptx, &doc);
+    for _ in 0..2 {
+        let out = pptx::write(&back).unwrap();
+        for (number, word) in ["one", "two", "three"].iter().enumerate() {
+            let slide = package_part(&out.bytes, &format!("ppt/slides/slide{}.xml", number + 1));
+            assert!(
+                slide.contains(&format!("<a:t>{word}</a:t>")),
+                "{word}: {slide}"
+            );
+            assert!(slide.contains(&format!("Plain {word}")), "{word}: {slide}");
+        }
+        back = trip(Target::Pptx, &back).0;
     }
 }
 
@@ -2668,7 +2750,7 @@ fn text_on_a_slide_keeps_its_formatting() {
     let (back, _) = trip(Target::Odp, &doc);
     assert_fixed_point_for(Target::Odp, &back);
     let markdown = back.export_to_markdown();
-    for expected in ["# An *italic* title", "a **bold** cell"] {
+    for expected in ["# An *italic* title", "**a bold cell**"] {
         assert!(markdown.contains(expected), "{expected}: {markdown}");
     }
     let nodes = text_nodes(&back);

@@ -19,7 +19,7 @@ asked how to get back to DOCX, which was left unanswered and marked stale.
 The practical route today is DocLang to Markdown to Pandoc, which drops the
 structure DocLang carries and adds a Haskell binary to a Rust pipeline.
 
-waddle is that missing writer: pure Rust, offline, one workspace of three
+waddle is that missing writer: offline, one workspace of three
 crates under `github.com/excelano`, MIT to match docling.rs.
 
 `waddle-core` is the library. It depends on `docling-core` for the model and
@@ -111,11 +111,13 @@ are declared without feature gates (`backend/mod.rs`), and the converter's
 dispatch to them is likewise ungated; the public path is
 `DocumentConverter::new().convert(SourceDocument::from_file(path)?)?.document`
 with the format sniffed from content and extension. That dependency set
-carries no `-sys` crate, no `cc`, no pdfium, no ONNX Runtime and no
-oniguruma, so it satisfies `~/notes/pure_rust_preference.md` without an
-exception, and
-`waddle-core` must keep it that way: a change that adds a C dependency is a
-decision to take with David, not a cargo add.
+has no `-sys` crate, no pdfium, no ONNX Runtime and no oniguruma. It does
+compile one file of assembly: docling takes `stacker`, which gives a deeply
+nested document more stack, and its `psm` switches stacks in assembly built
+with `cc`. So the binary needs a C toolchain to build and ships nothing
+beside itself. `waddle-core` depends on none of this and stays pure Rust: a
+change that adds a C dependency to it is a decision to take with David, not a
+cargo add (`~/notes/pure_rust_preference.md`).
 
 `resvg`, the SVG renderer docling.rs itself uses, draws the PNG a DOCX
 picture carries in front of an SVG (§5), behind the `svg-fallback` feature,
@@ -284,7 +286,7 @@ single paragraph ahead of the break.
 | FurnitureText, PageFurniture, PageInfo | dropped |
 | KeyValueGraph | dropped with a warning; only docling's JSON carries the graph and no office format has a construct for it |
 | PictureChildren | dropped without a warning; the text inside a PDF picture is JSON-only in every serializer docling.rs has, and the picture itself is written |
-| Anchor | `text:bookmark text:name` at the start of the next paragraph with text, which is where docling's JSON builder hands an anchor; one with no text after it is dropped. A link to `#id` is a `text:a` like any other, and the bookmark is what it lands on in Writer. Every heading carries a bookmark named with the Pandoc identifier of its text, as in DOCX |
+| Anchor | `text:bookmark text:name` at the start of the next paragraph with text, which is where docling's JSON builder hands an anchor; one with no text after it is dropped. The anchors of a list item or a table cell are bookmarks in that item or cell. A link to `#id` is a `text:a` like any other, and the bookmark is what it lands on in Writer. Every heading carries a bookmark named with the Pandoc identifier of its text, as in DOCX |
 
 ### DOCX
 
@@ -405,8 +407,9 @@ ODP and PPTX share `slides/`, which reads the document into slides, each with a
 title and the frames under it. The two writers have only the XML.
 
 In a deck that docling read, **each slide is a slide again**. docling's node list
-has a `PageInfo` before a slide's content and a `PageBreak` after it, from the
-second slide on, and its item tree has a `chapter` group named `slide-<n>` for
+has a `PageInfo` before the first node with a place on a slide and a `PageBreak`
+after the slide's content, from the second slide on. A paragraph of several
+formats has no place, so the item tree says which slide it is on. The tree has a `chapter` group named `slide-<n>` for
 each, which is what tells a deck from any other document with pages. A slide
 with nothing on it has its `PageInfo` after all the others, so slides are put in
 the order of their numbers. A slide that is hidden in PowerPoint has its group
@@ -527,10 +530,9 @@ Some diffs are inherent because the reader does not look, and the test
 suite lists them by name rather than tolerating diffs in general. From the
 readers:
 
-Neither the DOCX nor the ODF reader associates a caption with a picture or
-table; every `Picture` and `Table` comes back with `caption: None` and a
-`Caption`-styled paragraph comes back as a paragraph. Only the JATS reader
-sets a table caption anywhere in the tree.
+The DOCX reader gives a `Caption`-styled paragraph to the table after it. No
+office reader gives a picture its caption, and the ODF reader gives none to a
+table: those come back as a paragraph, in ODT in the italics of the style.
 
 The XLSX reader gives each sheet a `PageInfo`, wraps the sheet in a `Group`
 labeled `sheet`, wraps each table in a `Prov`, and trails a `PageBreak` after
@@ -553,7 +555,8 @@ dropped and reported. docling's Markdown has `<!-- image -->` where a cell has a
 picture. No text target writes it. A sheet does, since the cell would otherwise
 be a hole its reader parts the table on.
 
-The PPTX reader returns no formatting of text and no link on a part of it. A
+The PPTX reader returns a link in a table cell, and one to a bare fragment, as
+its text, and a tab between two formats in its Markdown and not in its runs. A
 heading that is not a slide's title returns as a paragraph, and a table with no
 text in it does not return. It gives every shape its place, and the text of a
 slide is measured without its formatting on the second trip, so the corpus test
@@ -616,17 +619,14 @@ runs, so a paragraph keeps them, but every run comes back trimmed and the
 spacing lives in the Markdown, which is why §4's merge exists. A paragraph
 set wholly in the code font with a code-like character in it is read as a
 code block, so a paragraph that is one inline code span returns as code.
-The reader's relationship parser leaves an entity in a link target
-undecoded, so the scanner decodes the entities docling writes into a
-destination and writes the character, and the file is right. The reader then
-escapes the `&` of the entity it kept, so a destination with an `&` in it
-returns as `&amp;amp;` and each further trip adds an `amp;`; the corpus test
-expects the double escape in a DOCX trip and names the documents whose second
-trip it bites. A hyperlink to a bare fragment, `#section-2`, keeps its target when the
+docling writes an `&` in a link target as an entity, so the scanner decodes
+the entities in a destination and writes the character. A hyperlink to a bare fragment, `#section-2`, keeps its target when the
 document holds what it names, an anchor or a heading whose Pandoc identifier
 it is: the writer writes the link as `w:anchor` and a bookmark for each
 anchor and each heading, and the reader resolves a `w:anchor` only to a
-bookmark the document holds. Any other fragment link comes back as its text,
+bookmark the document holds. A link to an anchor on a heading comes back as a
+link to the heading's own identifier, and one to a code block resolves but the
+block returns without its anchor. Any other fragment link comes back as its text,
 and the corpus test compares a DOCX trip with those destinations removed from
 the source. A heading or title
 returns as plain text, as docling's `paragraph.text` gives it, so every link in
@@ -666,10 +666,8 @@ the list, so the Markdown differs.
 
 Everything on the furniture, notes and invisible layers is dropped on the way
 out, apart from the header, the footer and the comments that ODT and DOCX take
-(§5). The DOCX reader records no comment on a list item, and the ODF reader none
-on a paragraph with more than one format, so one written there comes back with
-its text and without its place. The ODF reader records a comment over several
-paragraphs on the first of them.
+(§5). The ODF reader records a comment over several paragraphs on the first of
+them.
 
 The writer reports each of these as a warning naming the node and the
 reason, and `--strict` turns any of them into a refusal.

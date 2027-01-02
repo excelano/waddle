@@ -198,6 +198,7 @@ mod tests {
 
     fn table_of(rows: Vec<Vec<&str>>, caption: Option<&str>) -> Table {
         Table {
+            cell_anchors: Vec::new(),
             rows: rows
                 .into_iter()
                 .map(|r| r.into_iter().map(String::from).collect())

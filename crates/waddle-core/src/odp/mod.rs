@@ -263,16 +263,18 @@ impl Writer {
         let mut depth = 0;
         // LibreOffice counts on from the list before on the same slide unless
         // the item says where to start, and adds that to the start in the
-        // style, which is the one the reader takes: 1 is the style's own.
-        let mut restart = "";
+        // style, so the style starts at 1.
+        let mut restart = String::new();
         for step in list::steps(items) {
             match step {
-                Step::OpenList(style) => {
-                    restart = if style.levels[depth].ordered {
-                        " text:start-value=\"1\""
-                    } else {
-                        ""
-                    };
+                Step::OpenList(mut style) => {
+                    let level = style.levels[depth];
+                    if level.ordered {
+                        restart = format!(" text:start-value=\"{}\"", level.start);
+                    }
+                    for level in &mut style.levels {
+                        level.start = 1;
+                    }
                     let name = list::named(&mut self.lists, style);
                     self.body
                         .push_str(&format!("<text:list text:style-name=\"{name}\">"));
@@ -561,6 +563,7 @@ mod tests {
         let mut doc = DoclingDocument::new("t");
         doc.add_paragraph("intro");
         doc.push(Node::Table(Table {
+            cell_anchors: Vec::new(),
             rows: vec![vec!["A".into(), "B".into()]],
             location: None,
             structure: None,

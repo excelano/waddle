@@ -354,7 +354,7 @@ fn part_items<'a>(tree: &'a ItemTree, part: &TreeItem) -> Vec<&'a TreeItem> {
 /// The node of a paragraph or a table, from the tree alone.
 fn item_node(tree: &ItemTree, item: &TreeItem) -> Node {
     if let TreeKind::Table { table, .. } = &item.kind {
-        return Node::Table(table.clone());
+        return Node::Table((**table).clone());
     }
     let parts = if item.children.is_empty() {
         vec![item]

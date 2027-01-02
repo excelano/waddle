@@ -112,6 +112,9 @@ impl Writer {
                 "<w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{ilvl}\"/><w:numId w:val=\"{}\"/></w:numPr></w:pPr>",
                 list.num_id
             ));
+            for id in &item.anchors {
+                self.bookmark(id);
+            }
             self.runs(&item.runs);
             self.body.push_str("</w:p>\n");
             open[ilvl].insert(list).count.add(item);
@@ -162,6 +165,7 @@ mod tests {
 
     fn item(ordered: bool, number: u64, first: bool, level: u8, text: &str) -> Node {
         Node::ListItem {
+            anchors: Vec::new(),
             ordered,
             number,
             first_in_list: first,
